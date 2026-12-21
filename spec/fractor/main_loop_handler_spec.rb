@@ -288,6 +288,7 @@ RSpec.describe Fractor::MainLoopHandler do
       # Allow calling private methods and stub work distribution
       allow(supervisor).to receive(:send)
       allow(work_distribution_manager).to receive(:assign_work_to_worker).and_return(true)
+      allow(work_distribution_manager).to receive(:complete_work)
     end
 
     it "adds result to results aggregator" do
@@ -328,6 +329,7 @@ RSpec.describe Fractor::MainLoopHandler do
       # Allow calling private methods and stub work distribution
       allow(supervisor).to receive(:send)
       allow(work_distribution_manager).to receive(:assign_work_to_worker).and_return(true)
+      allow(work_distribution_manager).to receive(:complete_work)
     end
 
     it "adds error result to results aggregator" do

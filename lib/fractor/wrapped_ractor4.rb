@@ -148,8 +148,8 @@ module Fractor
               response_port << { type: :error, result: error_result,
                                  processor: name }
             end
-          rescue StandardError => e
-            # Handle errors during processing
+          rescue Exception => e
+            # Handle errors including non-StandardError (e.g. SystemExit from abort)
             RactorLogger.error("Error processing work #{work.inspect}",
                                ractor_name: name, exception: e)
 

@@ -113,8 +113,10 @@ module Fractor
             )
             Ractor.yield({ type: :error, result: error_result,
                            processor: name })
-          rescue StandardError => e
-            # Handle errors during processing
+          rescue Exception => e
+            # Handle errors during processing, including non-StandardError
+            # exceptions such as SystemExit from Kernel#abort, which would
+            # otherwise kill the worker Ractor and hang the supervisor
             RactorLogger.error("Error processing work #{work.inspect}",
                                ractor_name: name, exception: e)
             # Yield an error message back

@@ -2,6 +2,22 @@
 
 require "spec_helper"
 
+module MainLoopHandler4Spec
+  class HealthyWorker < Fractor::Worker
+    def process(work)
+      Fractor::WorkResult.new(result: work.input * 2, work: work)
+    end
+  end
+
+  class DelayedFatalInitWorker < Fractor::Worker
+    def initialize(name: nil, **options)
+      super
+      sleep 0.2
+      raise SystemExit, "fatal error during worker initialization"
+    end
+  end
+end
+
 # Skip all tests in this file on Ruby 3.x
 RSpec.describe Fractor::MainLoopHandler4, :ruby4 do
   let(:worker_class) do
@@ -273,6 +289,55 @@ RSpec.describe Fractor::MainLoopHandler4, :ruby4 do
       port = Ractor::Port.new
 
       expect(port).to be_a(Ractor::Port)
+    end
+  end
+
+  describe "worker death handling" do
+    it "removes only the dead worker and keeps healthy workers" do
+      supervisor = Fractor::Supervisor.new(
+        worker_pools: [
+          { worker_class: MainLoopHandler4Spec::HealthyWorker, num_workers: 1 },
+          { worker_class: MainLoopHandler4Spec::DelayedFatalInitWorker,
+            num_workers: 1 },
+        ],
+      )
+      supervisor.start_workers
+
+      handler = described_class.new(supervisor, debug: false)
+      port_to_worker = handler.send(:build_port_to_worker_map)
+      active_items = handler.send(:get_active_items)
+
+      expect(port_to_worker.size).to eq(2)
+
+      ready_item, message = handler.send(:select_from_mixed, active_items,
+                                         port_to_worker)
+
+      expect(ready_item).to be_nil
+      expect(message).to be_nil
+      expect(supervisor.workers.size).to eq(1)
+      expect(supervisor.workers.first.worker_class)
+        .to eq(MainLoopHandler4Spec::HealthyWorker)
+    ensure
+      supervisor&.workers&.each { |worker| worker.send(:shutdown) }
+    end
+
+    it "requeues in-flight work from a dead worker to a healthy worker" do
+      supervisor = Fractor::Supervisor.new(
+        worker_pools: [
+          { worker_class: MainLoopHandler4Spec::DelayedFatalInitWorker,
+            num_workers: 1 },
+          { worker_class: MainLoopHandler4Spec::HealthyWorker, num_workers: 1 },
+        ],
+      )
+      supervisor.add_work_item(Fractor::Work.new(21))
+
+      Timeout.timeout(10) { supervisor.run }
+
+      expect(supervisor.results.results.size).to eq(1)
+      expect(supervisor.results.results.first.result).to eq(42)
+      expect(supervisor.results.errors).to be_empty
+      expect(supervisor.workers.map(&:worker_class))
+        .to eq([MainLoopHandler4Spec::HealthyWorker])
     end
   end
 end

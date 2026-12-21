@@ -31,7 +31,14 @@ module Fractor
 
         # Wait for next message from any active ractor or port
         ready_item, message = select_from_mixed(active_items, port_to_worker)
-        next unless ready_item && message
+        next unless ready_item
+
+        # A worker Ractor terminated; drain its queued responses and remove it
+        if message.nil? && ready_item.is_a?(Ractor)
+          handle_terminated_ractor(ready_item, port_to_worker)
+          next
+        end
+        next unless message
 
         # Process the received message
         process_message_40(ready_item, message, port_to_worker)
@@ -84,14 +91,16 @@ module Fractor
     end
 
     # Get list of active items for Ractor.select (Ruby 4.0+).
-    # Includes both response ports and ractors (excluding wakeup ractor).
+    # Includes both response ports and the worker Ractors themselves.
+    # Selecting on the Ractors lets the loop notice a worker that died with
+    # an uncaught exception (Ractor::RemoteError) instead of blocking forever.
     # Skips workers whose ractors have terminated to avoid blocking on closed ports.
     #
     # @return [Array] List of Ractor::Port and Ractor objects
     def get_active_items
       items = []
 
-      # Add response ports from all workers
+      # Add response ports and worker ractors from all workers
       ractors_map.each_value do |wrapped_ractor|
         next unless wrapped_ractor.is_a?(WrappedRactor4)
 
@@ -100,6 +109,7 @@ module Fractor
 
         port = wrapped_ractor.response_port
         items << port if port
+        items << wrapped_ractor.ractor if wrapped_ractor.ractor
       end
 
       # Add wakeup ractor/port if in continuous mode
@@ -247,6 +257,15 @@ processed_count)
       end
 
       [ready_item, message]
+    rescue Ractor::RemoteError => e
+      # A worker Ractor died with an uncaught exception. Drain any
+      # responses it sent before dying, remove only that worker, and
+      # requeue its in-flight work so healthy workers keep running.
+      puts "Ractor::RemoteError in select: #{e.message}. Removing dead worker." if @debug
+      handle_terminated_ractor(e.ractor, port_to_worker)
+
+      # Return nil to continue the loop with updated active_items
+      [nil, nil]
     rescue Ractor::ClosedError, Ractor::Error => e
       # Handle closed ports/ractors - remove them from ractors_map
       puts "Ractor::Error in select: #{e.class} - #{e.message}. Cleaning up closed ports." if @debug
@@ -270,6 +289,65 @@ processed_count)
       puts "Unexpected error in select_from_mixed: #{e.class} - #{e.message}" if @debug
       puts e.backtrace.first(5) if @debug
       raise
+    end
+
+    # Handle a worker Ractor that terminated: drain any responses it queued
+    # before exiting so they are not lost, then remove the worker from the
+    # active pool.
+    #
+    # @param ractor [Ractor] The terminated worker Ractor
+    # @param port_to_worker [Hash] Mapping of Ractor::Port => WrappedRactor
+    # @return [void]
+    def handle_terminated_ractor(ractor, port_to_worker)
+      wrapped_ractor = ractors_map[ractor]
+      unless wrapped_ractor.is_a?(WrappedRactor)
+        ractors_map.delete(ractor)
+        return
+      end
+
+      drain_worker_responses(wrapped_ractor, port_to_worker)
+      remove_worker(wrapped_ractor, port_to_worker)
+    end
+
+    # Process responses a terminated worker wrote to its response port before
+    # exiting. Closing the port lets Ractor.select return queued messages and
+    # then raise Ractor::ClosedError once the port is empty.
+    #
+    # @param wrapped_ractor [WrappedRactor] The terminated worker
+    # @param port_to_worker [Hash] Mapping of Ractor::Port => WrappedRactor
+    # @return [void]
+    def drain_worker_responses(wrapped_ractor, port_to_worker)
+      port = wrapped_ractor.response_port
+      return unless port && !port.closed?
+
+      port.close
+      loop do
+        _ready, message = Ractor.select(port)
+        process_message_40(port, message, port_to_worker) if message
+      end
+    rescue Ractor::ClosedError
+      nil
+    end
+
+    # Remove a worker from the active pool and requeue any work item it was
+    # processing so another worker can pick it up.
+    #
+    # @param wrapped_ractor [WrappedRactor] The worker to remove
+    # @param port_to_worker [Hash] Mapping of Ractor::Port => WrappedRactor
+    # @return [void]
+    def remove_worker(wrapped_ractor, port_to_worker)
+      ractor = wrapped_ractor.ractor
+      if ractor
+        ractors_map.delete(ractor)
+      else
+        ractors_map.delete_if { |_key, value| value.equal?(wrapped_ractor) }
+      end
+      workers.delete(wrapped_ractor)
+      port_to_worker.delete(wrapped_ractor.response_port)
+
+      work_distribution_manager&.mark_worker_busy(wrapped_ractor)
+      requeued = work_distribution_manager&.requeue_in_flight_work(wrapped_ractor)
+      work_distribution_manager&.distribute_to_idle_workers if requeued
     end
 
     # Process a message from a ractor or port (Ruby 4.0+).

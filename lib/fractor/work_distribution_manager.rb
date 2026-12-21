@@ -45,7 +45,7 @@ module Fractor
 
           # Track start time for performance monitoring
           if @performance_monitor
-            @work_start_times[work_item.object_id] = Time.now
+            @work_start_times[work_item.id] = Time.now
           end
 
           puts "Sending next work #{work_item.inspect} to Ractor: #{wrapped_ractor.name}." if @debug
@@ -53,7 +53,7 @@ module Fractor
             # Sending failed (the Ractor is gone); put the work back so
             # another worker can pick it up
             @work_queue << work_item
-            @work_start_times.delete(work_item.object_id) if @performance_monitor
+            @work_start_times.delete(work_item.id) if @performance_monitor
             return false
           end
 
@@ -137,10 +137,10 @@ module Fractor
 
     # Get the work start time for a specific work item.
     #
-    # @param work_object_id [Integer] The object_id of the work item
+    # @param work_id [Object] The id of the work item (see Fractor::Work#id)
     # @return [Time, nil] The start time, or nil if not found
-    def get_work_start_time(work_object_id)
-      @work_start_times.delete(work_object_id)
+    def get_work_start_time(work_id)
+      @work_start_times.delete(work_id)
     end
 
     # Clear all tracked work start times.

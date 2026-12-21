@@ -44,6 +44,8 @@ module Fractor
       @end_time = nil
       @monitoring = false
       @monitor_thread = nil
+      @monitor_mutex = Mutex.new
+      @monitor_condition = ConditionVariable.new
     end
 
     # Start monitoring
@@ -68,6 +70,7 @@ module Fractor
 
       @monitoring = false
       @end_time = Time.now
+      @monitor_mutex.synchronize { @monitor_condition.signal }
       @monitor_thread&.join
       @monitor_thread = nil
     end
@@ -145,7 +148,9 @@ module Fractor
     def monitor_loop
       while @monitoring
         sample_metrics
-        sleep(@sample_interval)
+        @monitor_mutex.synchronize do
+          @monitor_condition.wait(@monitor_mutex, @sample_interval) if @monitoring
+        end
       end
     rescue StandardError => e
       warn "Performance monitor error: #{e.message}"

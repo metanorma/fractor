@@ -376,6 +376,26 @@ RSpec.describe Fractor::Supervisor do
         expect(metrics.keys).to include(:jobs_processed, :jobs_succeeded, :jobs_failed,
                                         :average_latency, :throughput, :worker_count)
       end
+
+      it "records every processed job and stops the monitor thread after run" do
+        monitored_supervisor = described_class.new(
+          worker_pools: [
+            { worker_class: SupervisorSpec::TestWorker, num_workers: 2 },
+          ],
+          enable_performance_monitoring: true,
+        )
+        monitored_supervisor.add_work_items(
+          [1, 2, 3, 4, 6, 7].map { |i| SupervisorSpec::TestWork.new(i) },
+        )
+
+        monitored_supervisor.run
+
+        metrics = monitored_supervisor.performance_metrics
+        expect(metrics[:jobs_processed]).to eq(6)
+        expect(metrics[:jobs_succeeded]).to eq(6)
+        expect(metrics[:average_latency]).to be > 0
+        expect(monitored_supervisor.performance_monitor.monitoring?).to be false
+      end
     end
   end
 end

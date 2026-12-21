@@ -132,5 +132,44 @@ RSpec.describe Fractor::WrappedRactor do
       # Cleanup
       wrapped_ractor.close
     end
+
+    it "does not wrap Ractor#inspect in Timeout outside Windows Ruby 3.4" do
+      skip "Windows Ruby 3.4 uses Timeout to guard Ractor#inspect" if Fractor::WINDOWS_RUBY_34
+
+      wrapped_ractor = described_class.create("test_ractor", WrappedRactorSpec::TestWorker)
+      wrapped_ractor.start
+
+      timeout_calls = 0
+      tracer = TracePoint.new(:call) do |trace|
+        if trace.defined_class == Timeout.singleton_class &&
+            trace.method_id == :timeout
+          timeout_calls += 1
+        end
+      end
+
+      tracer.enable { wrapped_ractor.closed? }
+
+      expect(timeout_calls).to eq(0)
+    ensure
+      wrapped_ractor&.close
+    end
+
+    it "detects a Ractor that terminated on its own", :ruby4 do
+      wrapped_ractor = described_class.create("test_ractor", WrappedRactorSpec::TestWorker)
+      wrapped_ractor.start
+
+      # Tell the worker loop to stop; the Ractor terminates by itself
+      wrapped_ractor.send(:shutdown)
+
+      deadline = Time.now + 2
+      while Time.now < deadline
+        break if wrapped_ractor.ractor.inspect.include?("terminated")
+
+        sleep(0.01)
+      end
+
+      expect(wrapped_ractor.closed?).to be true
+      expect(wrapped_ractor.ractor).to be_nil
+    end
   end
 end

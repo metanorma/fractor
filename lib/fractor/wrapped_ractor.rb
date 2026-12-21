@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "timeout"
+
 module Fractor
   # Base class for wrapped Ractors with shared functionality.
   # Subclasses implement Ruby 3.x and Ruby 4.0+ specific communication patterns.
@@ -96,13 +98,19 @@ module Fractor
     def closed?
       return true if @ractor.nil?
 
-      # Use a timeout to avoid blocking indefinitely on Windows Ruby 3.4
-      result = Timeout.timeout(0.1) do
-        @ractor.inspect
-      rescue Timeout::Error
-        # Timeout means ractor is still running (not terminated)
-        "#<Ractor:blocked>"
-      end
+      result = if Fractor::WINDOWS_RUBY_34
+                 # Use a timeout to avoid blocking indefinitely on Windows Ruby 3.4
+                 Timeout.timeout(0.1) do
+                   @ractor.inspect
+                 rescue Timeout::Error
+                   # Timeout means ractor is still running (not terminated)
+                   "#<Ractor:blocked>"
+                 end
+               else
+                 # Ractor#inspect is fast everywhere else; Timeout.timeout
+                 # costs ~90µs per call versus ~0.3µs for plain inspect.
+                 @ractor.inspect
+               end
 
       if result.include?("terminated")
         # If terminated, clean up our reference

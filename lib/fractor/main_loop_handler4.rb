@@ -13,6 +13,9 @@ module Fractor
         # REBUILD ON EACH ITERATION to handle terminated workers
         port_to_worker = build_port_to_worker_map
 
+        # Remove workers whose Ractors terminated, requeueing their in-flight work
+        reap_terminated_workers(port_to_worker)
+
         processed_count = get_processed_count
 
         # Check loop termination condition
@@ -20,7 +23,7 @@ module Fractor
 
         log_processing_status(processed_count)
 
-        active_items = get_active_items
+        active_items = get_active_items(port_to_worker)
 
         # Check for new work from callbacks if in continuous mode
         process_work_callbacks if continuous_mode? && @supervisor.callback_registry.has_work_callbacks?
@@ -94,21 +97,17 @@ module Fractor
     # Includes both response ports and the worker Ractors themselves.
     # Selecting on the Ractors lets the loop notice a worker that died with
     # an uncaught exception (Ractor::RemoteError) instead of blocking forever.
-    # Skips workers whose ractors have terminated to avoid blocking on closed ports.
+    # Derived from the same port-to-worker map used to check liveness so a
+    # worker cannot disappear between the liveness check and the select list.
     #
+    # @param port_to_worker [Hash] Mapping of Ractor::Port => WrappedRactor
     # @return [Array] List of Ractor::Port and Ractor objects
-    def get_active_items
+    def get_active_items(port_to_worker)
       items = []
 
-      # Add response ports and worker ractors from all workers
-      ractors_map.each_value do |wrapped_ractor|
-        next unless wrapped_ractor.is_a?(WrappedRactor4)
-
-        # Skip workers whose ractors have terminated
-        next if wrapped_ractor.closed?
-
-        port = wrapped_ractor.response_port
-        items << port if port
+      # Add response ports and worker ractors for all live workers
+      port_to_worker.each do |port, wrapped_ractor|
+        items << port
         items << wrapped_ractor.ractor if wrapped_ractor.ractor
       end
 
@@ -289,6 +288,21 @@ processed_count)
       puts "Unexpected error in select_from_mixed: #{e.class} - #{e.message}" if @debug
       puts e.backtrace.first(5) if @debug
       raise
+    end
+
+    # Remove workers whose Ractors have terminated, requeueing any in-flight
+    # work they were processing so another worker can pick it up.
+    #
+    # @param port_to_worker [Hash] Mapping of Ractor::Port => WrappedRactor
+    # @return [void]
+    def reap_terminated_workers(port_to_worker)
+      workers.dup.each do |wrapped_ractor|
+        next unless wrapped_ractor.is_a?(WrappedRactor)
+        next unless wrapped_ractor.closed?
+
+        puts "Removing terminated worker: #{wrapped_ractor.name}" if @debug
+        remove_worker(wrapped_ractor, port_to_worker)
+      end
     end
 
     # Handle a worker Ractor that terminated: drain any responses it queued

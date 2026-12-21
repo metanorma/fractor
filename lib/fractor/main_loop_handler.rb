@@ -265,7 +265,7 @@ module Fractor
     def record_performance_metrics(work_result, success:)
       return unless performance_monitor && work_result.work
 
-      start_time = work_distribution_manager.get_work_start_time(work_result.work.object_id)
+      start_time = work_distribution_manager.get_work_start_time(work_result.work.id)
       return unless start_time
 
       latency = Time.now - start_time

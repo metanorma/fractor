@@ -14,3 +14,9 @@ AllCops:
   inherit_mode:
     merge:
       - Exclude
+
+# These are standalone scripts whose stdout is their output, not specs.
+RSpec/Output:
+  Exclude:
+    - 'spec/benchmarks/**/*'
+    - 'spec/fixtures/**/*'

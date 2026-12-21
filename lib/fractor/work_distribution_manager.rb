@@ -19,6 +19,7 @@ module Fractor
       @performance_monitor = performance_monitor
       @idle_workers = []
       @work_start_times = {}
+      @in_flight_work = {}
     end
 
     # Update the workers reference after workers are created
@@ -48,7 +49,17 @@ module Fractor
           end
 
           puts "Sending next work #{work_item.inspect} to Ractor: #{wrapped_ractor.name}." if @debug
-          wrapped_ractor.send(work_item) # Send the Work object
+          unless wrapped_ractor.send(work_item) # Send the Work object
+            # Sending failed (the Ractor is gone); put the work back so
+            # another worker can pick it up
+            @work_queue << work_item
+            @work_start_times.delete(work_item.object_id) if @performance_monitor
+            return false
+          end
+
+          # Track the work item until a result comes back so it can be
+          # requeued if the worker dies before responding
+          @in_flight_work[wrapped_ractor] = work_item
           puts "Work sent to #{wrapped_ractor.name}." if @debug
 
           # Remove from idle workers list since it's now busy
@@ -136,6 +147,36 @@ module Fractor
     # Useful for cleanup or testing.
     def clear_work_start_times
       @work_start_times.clear
+    end
+
+    # Get the work item currently assigned to a worker.
+    #
+    # @param wrapped_ractor [WrappedRactor] The worker
+    # @return [Fractor::Work, nil] The in-flight work item, or nil if idle
+    def in_flight_work(wrapped_ractor)
+      @in_flight_work[wrapped_ractor]
+    end
+
+    # Mark the work item assigned to a worker as completed.
+    #
+    # @param wrapped_ractor [WrappedRactor] The worker
+    # @return [Fractor::Work, nil] The completed work item, if any
+    def complete_work(wrapped_ractor)
+      @in_flight_work.delete(wrapped_ractor)
+    end
+
+    # Requeue the work item assigned to a worker that is no longer available
+    # (e.g. its Ractor died or its response port closed) so another worker
+    # can pick it up.
+    #
+    # @param wrapped_ractor [WrappedRactor] The worker that was removed
+    # @return [Fractor::Work, nil] The requeued work item, or nil if none
+    def requeue_in_flight_work(wrapped_ractor)
+      work_item = @in_flight_work.delete(wrapped_ractor)
+      return nil unless work_item
+
+      @work_queue << work_item
+      work_item
     end
 
     # Get current worker status summary.

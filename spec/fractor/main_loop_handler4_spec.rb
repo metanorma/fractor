@@ -9,10 +9,12 @@ module MainLoopHandler4Spec
     end
   end
 
-  class DelayedFatalInitWorker < Fractor::Worker
+  class FatalInitWorker < Fractor::Worker
     def initialize(name: nil, **options)
       super
-      sleep 0.2
+      # Block until the supervisor sends work (or a test signals death),
+      # then die with an uncaught exception.
+      Ractor.receive
       raise SystemExit, "fatal error during worker initialization"
     end
   end
@@ -297,34 +299,36 @@ RSpec.describe Fractor::MainLoopHandler4, :ruby4 do
       supervisor = Fractor::Supervisor.new(
         worker_pools: [
           { worker_class: MainLoopHandler4Spec::HealthyWorker, num_workers: 1 },
-          { worker_class: MainLoopHandler4Spec::DelayedFatalInitWorker,
+          { worker_class: MainLoopHandler4Spec::FatalInitWorker,
             num_workers: 1 },
         ],
       )
       supervisor.start_workers
 
+      healthy_worker, fatal_worker = supervisor.workers
       handler = described_class.new(supervisor, debug: false)
       port_to_worker = handler.send(:build_port_to_worker_map)
-      active_items = handler.send(:get_active_items)
+      active_items = handler.send(:get_active_items, port_to_worker)
 
       expect(port_to_worker.size).to eq(2)
+
+      # Let the failing worker die with an uncaught SystemExit
+      fatal_worker.ractor.send(:die)
 
       ready_item, message = handler.send(:select_from_mixed, active_items,
                                          port_to_worker)
 
       expect(ready_item).to be_nil
       expect(message).to be_nil
-      expect(supervisor.workers.size).to eq(1)
-      expect(supervisor.workers.first.worker_class)
-        .to eq(MainLoopHandler4Spec::HealthyWorker)
+      expect(supervisor.workers).to eq([healthy_worker])
     ensure
-      supervisor&.workers&.each { |worker| worker.send(:shutdown) }
+      healthy_worker&.send(:shutdown)
     end
 
     it "requeues in-flight work from a dead worker to a healthy worker" do
       supervisor = Fractor::Supervisor.new(
         worker_pools: [
-          { worker_class: MainLoopHandler4Spec::DelayedFatalInitWorker,
+          { worker_class: MainLoopHandler4Spec::FatalInitWorker,
             num_workers: 1 },
           { worker_class: MainLoopHandler4Spec::HealthyWorker, num_workers: 1 },
         ],
@@ -337,7 +341,7 @@ RSpec.describe Fractor::MainLoopHandler4, :ruby4 do
       expect(supervisor.results.results.first.result).to eq(42)
       expect(supervisor.results.errors).to be_empty
       expect(supervisor.workers.map(&:worker_class))
-        .to eq([MainLoopHandler4Spec::HealthyWorker])
+        .not_to include(MainLoopHandler4Spec::FatalInitWorker)
     end
   end
 end

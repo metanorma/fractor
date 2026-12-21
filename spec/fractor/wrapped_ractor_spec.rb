@@ -139,17 +139,12 @@ RSpec.describe Fractor::WrappedRactor do
       wrapped_ractor = described_class.create("test_ractor", WrappedRactorSpec::TestWorker)
       wrapped_ractor.start
 
-      timeout_calls = 0
-      tracer = TracePoint.new(:call) do |trace|
-        if trace.defined_class == Timeout.singleton_class &&
-            trace.method_id == :timeout
-          timeout_calls += 1
-        end
-      end
+      # closed? must not route through Timeout.timeout here: the stubbed
+      # Timeout raises if called, which closed? would swallow and report
+      # the Ractor as closed (making the expectation below fail)
+      allow(Timeout).to receive(:timeout).and_raise("unexpected Timeout.timeout")
 
-      tracer.enable { wrapped_ractor.closed? }
-
-      expect(timeout_calls).to eq(0)
+      expect(wrapped_ractor.closed?).to be false
     ensure
       wrapped_ractor&.close
     end

@@ -266,19 +266,22 @@ processed_count)
       # Return nil to continue the loop with updated active_items
       [nil, nil]
     rescue Ractor::ClosedError, Ractor::Error => e
-      # Handle closed ports/ractors - remove them from ractors_map
+      # A closed response port makes Ractor.select raise immediately. Remove
+      # only the workers whose port is actually closed, requeueing their
+      # in-flight work; healthy workers are left intact.
       puts "Ractor::Error in select: #{e.class} - #{e.message}. Cleaning up closed ports." if @debug
 
-      # Find and remove workers with closed ports
-      closed_ports = active_items.grep(Ractor::Port)
+      closed_ports = active_items.select do |item|
+        item.is_a?(Ractor::Port) && item.closed?
+      end
+      raise if closed_ports.empty?
+
       closed_ports.each do |port|
         wrapped_ractor = port_to_worker[port]
-        if wrapped_ractor
-          puts "Removing worker with closed port: #{wrapped_ractor.name}" if @debug
-          ractors_map.delete(wrapped_ractor.ractor)
-          workers.delete(wrapped_ractor)
-          port_to_worker.delete(port)
-        end
+        next unless wrapped_ractor
+
+        puts "Removing worker with closed port: #{wrapped_ractor.name}" if @debug
+        remove_worker(wrapped_ractor, port_to_worker)
       end
 
       # Return nil to continue the loop with updated active_items

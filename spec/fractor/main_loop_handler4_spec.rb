@@ -18,6 +18,13 @@ module MainLoopHandler4Spec
       raise SystemExit, "fatal error during worker initialization"
     end
   end
+
+  class SlowWorker < Fractor::Worker
+    def process(work)
+      sleep 0.5
+      Fractor::WorkResult.new(result: work.input * 2, work: work)
+    end
+  end
 end
 
 # Skip all tests in this file on Ruby 3.x
@@ -342,6 +349,72 @@ RSpec.describe Fractor::MainLoopHandler4, :ruby4 do
       expect(supervisor.results.errors).to be_empty
       expect(supervisor.workers.map(&:worker_class))
         .not_to include(MainLoopHandler4Spec::FatalInitWorker)
+    end
+  end
+
+  describe "closed port handling" do
+    it "removes only the worker whose response port is closed" do
+      supervisor = Fractor::Supervisor.new(
+        worker_pools: [
+          { worker_class: MainLoopHandler4Spec::HealthyWorker, num_workers: 1 },
+          { worker_class: MainLoopHandler4Spec::HealthyWorker, num_workers: 1 },
+        ],
+      )
+      supervisor.start_workers
+
+      closing_worker, healthy_worker = supervisor.workers
+      handler = described_class.new(supervisor, debug: false)
+      port_to_worker = handler.send(:build_port_to_worker_map)
+      active_items = handler.send(:get_active_items, port_to_worker)
+      expect(port_to_worker.size).to eq(2)
+
+      closing_worker.response_port.close
+
+      ready_item, message = handler.send(:select_from_mixed, active_items,
+                                         port_to_worker)
+
+      expect(ready_item).to be_nil
+      expect(message).to be_nil
+      expect(supervisor.workers).to eq([healthy_worker])
+    ensure
+      closing_worker&.send(:shutdown)
+      healthy_worker&.send(:shutdown)
+    end
+
+    it "requeues the in-flight work of a worker whose port was closed" do
+      supervisor = Fractor::Supervisor.new(
+        worker_pools: [
+          { worker_class: MainLoopHandler4Spec::SlowWorker, num_workers: 1 },
+          { worker_class: MainLoopHandler4Spec::HealthyWorker, num_workers: 1 },
+        ],
+      )
+      work = Fractor::Work.new(21)
+      supervisor.add_work_item(work)
+      supervisor.start_workers
+
+      busy_worker, healthy_worker = supervisor.workers
+      handler = described_class.new(supervisor, debug: false)
+      work_distribution_manager = handler.send(:work_distribution_manager)
+
+      expect(work_distribution_manager.assign_work_to_worker(busy_worker)).to be true
+      expect(work_distribution_manager.in_flight_work(busy_worker)).to eq(work)
+
+      port_to_worker = handler.send(:build_port_to_worker_map)
+      active_items = handler.send(:get_active_items, port_to_worker)
+
+      busy_worker.response_port.close
+
+      ready_item, message = handler.send(:select_from_mixed, active_items,
+                                         port_to_worker)
+
+      expect(ready_item).to be_nil
+      expect(message).to be_nil
+      expect(supervisor.workers).to eq([healthy_worker])
+      expect(work_distribution_manager.in_flight_work(busy_worker)).to be_nil
+      expect(work_distribution_manager.in_flight_work(healthy_worker)).to eq(work)
+    ensure
+      busy_worker&.send(:shutdown)
+      healthy_worker&.send(:shutdown)
     end
   end
 end

@@ -71,6 +71,18 @@ RSpec.describe Fractor::PerformanceMonitor do
 
       expect(end_time1).to eq(end_time2)
     end
+
+    it "stops without waiting for the sample interval to elapse" do
+      slow_monitor = described_class.new(supervisor, sample_interval: 10)
+      slow_monitor.start
+      sleep 0.05
+
+      started = Time.now
+      slow_monitor.stop
+
+      expect(Time.now - started).to be < 1
+      expect(slow_monitor).not_to be_monitoring
+    end
   end
 
   describe "#record_job" do

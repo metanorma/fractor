@@ -51,6 +51,29 @@ RSpec.describe Fractor::Work do
     end
   end
 
+  describe "#id" do
+    it "is assigned when the work item is created" do
+      work = described_class.new("test data")
+
+      expect(work.id).to eq(work.object_id)
+    end
+
+    it "is unique per work item" do
+      work1 = described_class.new("data")
+      work2 = described_class.new("data")
+
+      expect(work1.id).not_to eq(work2.id)
+    end
+
+    it "is preserved when the work item is copied" do
+      work = described_class.new("test data")
+      copy = Marshal.load(Marshal.dump(work))
+
+      expect(copy.object_id).not_to eq(work.object_id)
+      expect(copy.id).to eq(work.id)
+    end
+  end
+
   describe "subclassing" do
     it "allows customization through subclassing" do
       # Define a test subclass

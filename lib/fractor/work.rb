@@ -4,7 +4,7 @@ module Fractor
   # Base class for defining work items.
   # Contains the input data for a worker.
   class Work
-    attr_reader :input, :timeout
+    attr_reader :input, :timeout, :id
 
     # Initializes a new work item.
     #
@@ -14,6 +14,9 @@ module Fractor
     def initialize(input, timeout: nil)
       @input = input
       @timeout = timeout
+      # Captured here because object_id changes when the work item is copied
+      # across a Ractor boundary, while the instance variable is preserved.
+      @id = object_id
     end
 
     def to_s

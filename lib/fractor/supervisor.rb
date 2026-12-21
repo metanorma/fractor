@@ -343,6 +343,9 @@ module Fractor
 
         puts "Exiting due to shutdown signal." if @debug
         exit!(1) # Force exit immediately
+      ensure
+        # Stop the background performance monitor thread when the run ends
+        @performance_monitor&.stop
       end
 
       return if @continuous_mode

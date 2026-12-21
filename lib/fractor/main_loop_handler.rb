@@ -203,6 +203,9 @@ module Fractor
         puts "Aggregated Results: #{results.inspect}" unless continuous_mode?
       end
 
+      # The worker's in-flight work item is complete
+      work_distribution_manager&.complete_work(wrapped_ractor)
+
       # Send next piece of work
       assign_next_work_or_shutdown(wrapped_ractor)
     end
@@ -246,6 +249,9 @@ module Fractor
         puts "Error handled. Total processed: #{results.results.size + results.errors.size}"
         puts "Aggregated Results (including errors): #{results.inspect}" unless continuous_mode?
       end
+
+      # The worker's in-flight work item is complete
+      work_distribution_manager&.complete_work(wrapped_ractor)
 
       # Send next piece of work even after an error
       assign_next_work_or_shutdown(wrapped_ractor)

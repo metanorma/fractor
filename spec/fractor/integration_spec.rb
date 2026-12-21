@@ -25,6 +25,28 @@ RSpec.describe "Fractor Integration" do
         "MyWork: #{@input}"
       end
     end
+
+    class FatalErrorWorker < Fractor::Worker
+      def process(_work)
+        # rubocop:disable-next Lint/RaiseException
+        raise Exception, "fatal non-StandardError"
+      end
+    end
+
+    class SystemExitWorker < Fractor::Worker
+      def process(_work)
+        raise SystemExit, "worker aborted"
+      end
+    end
+
+    class FatalOnOddWorker < Fractor::Worker
+      def process(work)
+        # rubocop:disable-next Lint/RaiseException
+        raise Exception, "fatal on odd" if work.input.odd?
+
+        Fractor::WorkResult.new(result: work.input * 2, work: work)
+      end
+    end
   end
 
   it "processes work items in parallel as shown in the sample" do
@@ -64,5 +86,56 @@ RSpec.describe "Fractor Integration" do
     expect(error_results.size).to eq(1)
     expect(error_results.first.work.input).to eq(5)
     expect(error_results.first.error).to eq("Error processing work 5")
+  end
+
+  describe "worker fatal errors" do
+    it "completes when a worker raises a non-StandardError exception" do
+      supervisor = Fractor::Supervisor.new(
+        worker_pools: [
+          { worker_class: IntegrationTest::FatalErrorWorker, num_workers: 1 },
+        ],
+      )
+      supervisor.add_work_item(IntegrationTest::MyWork.new(1))
+
+      expect do
+        Timeout.timeout(10) { supervisor.run }
+      end.not_to raise_error
+
+      expect(supervisor.results.errors.size).to eq(1)
+      expect(supervisor.results.errors.first.error).to eq("fatal non-StandardError")
+    end
+
+    it "completes when a worker raises SystemExit" do
+      supervisor = Fractor::Supervisor.new(
+        worker_pools: [
+          { worker_class: IntegrationTest::SystemExitWorker, num_workers: 1 },
+        ],
+      )
+      supervisor.add_work_item(IntegrationTest::MyWork.new(1))
+
+      expect do
+        Timeout.timeout(10) { supervisor.run }
+      end.not_to raise_error
+
+      expect(supervisor.results.errors.size).to eq(1)
+      expect(supervisor.results.errors.first.error).to eq("worker aborted")
+    end
+
+    it "continues processing remaining work after a fatal error" do
+      supervisor = Fractor::Supervisor.new(
+        worker_pools: [
+          { worker_class: IntegrationTest::FatalOnOddWorker, num_workers: 1 },
+        ],
+      )
+      supervisor.add_work_items((1..4).map { |i| IntegrationTest::MyWork.new(i) })
+
+      expect do
+        Timeout.timeout(10) { supervisor.run }
+      end.not_to raise_error
+
+      expect(supervisor.results.results.size).to eq(2)
+      expect(supervisor.results.errors.size).to eq(2)
+      expect(supervisor.results.results.map(&:result).sort).to eq([4, 8])
+    end
   end
 end

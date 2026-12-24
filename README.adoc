@@ -231,6 +231,10 @@ Cache eviction policies:
 * *Production-ready*: Signal handling, logging, monitoring, graceful shutdown
 * *Performance tools*: Built-in monitoring, benchmarking, and error analytics
 * *High-level primitives*: WorkQueue and ContinuousServer eliminate boilerplate
+* *Side-channel ports*: stream records/logs from workers via `Ractor::Port` and `on_record` (Ruby 4+)
+* *Worker lifecycle hooks*: `setup`, `reset!`, and `teardown` run inside the worker Ractor
+* *Resilience*: retries for failed work items and automatic worker respawn
+* *Weighted dispatch*: per-work `weight` with a supervisor `weight_budget`
 
 == Documentation
 

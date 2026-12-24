@@ -15,7 +15,7 @@ Represents a unit of work to be processed by workers.
 
 ==== Class Methods
 
-===== `new(payload)`
+===== `new(input, timeout: nil, ports: nil, weight: nil)`
 
 Creates a new Work instance.
 
@@ -23,16 +23,28 @@ Creates a new Work instance.
 |===
 |Parameter |Type |Description
 
-|`payload`
+|`input`
 |Hash or Any
 |The data to be processed by the worker
+
+|`timeout`
+|Numeric, nil
+|Per-work-item timeout in seconds (default: worker timeout)
+
+|`ports`
+|Hash{Symbol => Ractor::Port}, nil
+|Optional per-job side-channel ports (Ruby 4+); see `on_record`
+
+|`weight`
+|Numeric, nil
+|Dispatch weight for the supervisor weight budget (default: 1)
 |===
 
 **Example:**
 
 [source,ruby]
 ----
-work = Fractor::Work.new(value: 42, operation: :double)
+work = Fractor::Work.new({ value: 42 }, timeout: 30, weight: 4)
 ----
 
 ==== Instance Methods
@@ -50,6 +62,30 @@ Returns the work payload.
 work = Fractor::Work.new(value: 42)
 work.input  # => { value: 42 }
 ----
+
+===== `id`
+
+Stable identifier captured at construction; survives the copy across a Ractor boundary (unlike `object_id`).
+
+**Returns:** Integer
+
+===== `ports`
+
+Side-channel ports attached to the work item (`name => Ractor::Port`).
+
+**Returns:** Hash
+
+===== `weight`
+
+Dispatch weight of the work item (default 1).
+
+**Returns:** Numeric
+
+===== `timeout`
+
+Per-work-item timeout in seconds, or nil.
+
+**Returns:** Numeric or nil
 
 === Fractor::Worker
 
@@ -116,6 +152,41 @@ class CustomWorker < Fractor::Worker
     # Your processing logic here
     result = perform_computation(work.input)
     Fractor::WorkResult.new(result: result, work: work)
+  end
+end
+----
+
+===== `setup`
+
+Lifecycle hook called once inside the worker Ractor when it starts (after `initialize`). Override to bind per-Ractor state.
+
+===== `reset!`
+
+Lifecycle hook called inside the worker Ractor after each job completes (success or error), before the next job. Override to clear per-job state.
+
+===== `teardown`
+
+Lifecycle hook called inside the worker Ractor when it shuts down. Override to release per-Ractor resources.
+
+**Example:**
+
+[source,ruby]
+----
+class MyWorker < Fractor::Worker
+  def setup
+    @context = build_context
+  end
+
+  def process(work)
+    Fractor::WorkResult.new(result: @context.call(work.input), work: work)
+  end
+
+  def reset!
+    @context.reset_per_job!
+  end
+
+  def teardown
+    @context&.close
   end
 end
 ----
@@ -242,7 +313,7 @@ Manages worker pools and distributes work across workers.
 
 ==== Class Methods
 
-===== `new(worker_pools: [], work_queue: nil, max_queue_size: nil)`
+===== `new(worker_pools: [], continuous_mode: false, debug: false, logger: nil, tracer_enabled: nil, tracer_stream: nil, enable_performance_monitoring: false, respawn_workers: false, max_respawns: 10, max_retries: 0, weight_budget: nil)`
 
 Creates a new Supervisor instance.
 
@@ -254,13 +325,45 @@ Creates a new Supervisor instance.
 |Array<Hash>
 |Array of worker pool configurations
 
-|`work_queue`
-|Fractor::WorkQueue
-|Custom work queue (optional)
+|`continuous_mode`
+|Boolean
+|Run continuously until stopped (default: false)
 
-|`max_queue_size`
+|`debug`
+|Boolean
+|Enable verbose debug output (default: false)
+
+|`logger`
+|Logger, nil
+|Instance-specific logger
+
+|`tracer_enabled`
+|Boolean, nil
+|Override for ExecutionTracer
+
+|`tracer_stream`
+|IO, nil
+|Override trace stream
+
+|`enable_performance_monitoring`
+|Boolean
+|Enable performance monitoring (default: false)
+
+|`respawn_workers`
+|Boolean
+|Spawn a replacement worker when a worker is removed during an active run (default: false)
+
+|`max_respawns`
+|Integer, nil
+|Maximum worker respawns per run (default: 10; nil = unlimited)
+
+|`max_retries`
 |Integer
-|Maximum queue size (optional)
+|Retries for a failed work item before the failure is recorded (default: 0)
+
+|`weight_budget`
+|Numeric, nil
+|Cap on the total weight of in-flight work (default: nil; see `Fractor::Work#weight`)
 |===
 
 **Worker Pool Configuration:**
@@ -372,6 +475,19 @@ supervisor.run
 aggregator = supervisor.results
 puts "Success: #{aggregator.results.size}"
 puts "Errors: #{aggregator.errors.size}"
+----
+
+===== `on_record(&block)`
+
+Registers a callback that receives records sent by workers through a work item's side-channel ports (`Fractor::Work#ports`). The block receives `(work, port_name, record)`. Requires Ruby 4.0+.
+
+**Example:**
+
+[source,ruby]
+----
+log_port = Ractor::Port.new
+supervisor.on_record { |work, name, record| puts "#{name}: #{record.inspect}" }
+supervisor.add_work_item(MyWork.new(input, ports: { log: log_port }))
 ----
 
 === Fractor::WorkQueue

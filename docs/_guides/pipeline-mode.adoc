@@ -507,6 +507,112 @@ failed_work_items = error_results.map(&:work)
 * Consider implementing custom reporting based on the aggregated results
 ====
 
+== Advanced supervisor options
+
+=== Worker lifecycle hooks
+
+Override `setup`, `reset!`, and `teardown` on `Fractor::Worker` to manage per-Ractor state. They run inside the worker Ractor:
+
+* `setup` — once when the worker Ractor starts (after `initialize`)
+* `reset!` — after each job completes (success or error), before the next job
+* `teardown` — when the worker Ractor shuts down
+
+[source,ruby]
+----
+class MyWorker < Fractor::Worker
+  def setup
+    @context = build_context   # per-Ractor state, bound once
+  end
+
+  def process(work)
+    @jobs_processed = (@jobs_processed || 0) + 1
+    Fractor::WorkResult.new(result: do_work(work, @context), work: work)
+  end
+
+  def reset!
+    @jobs_processed = nil      # clear per-job state
+  end
+
+  def teardown
+    @context&.close
+  end
+end
+----
+
+=== Streaming job records with side-channel ports (Ruby 4+)
+
+A work item can carry named `Ractor::Port` objects via `ports:`; a worker sends records to them while it works, and the supervisor delivers each record to `on_record` callbacks:
+
+[source,ruby]
+----
+log_port = Ractor::Port.new
+supervisor = Fractor::Supervisor.new(
+  worker_pools: [{ worker_class: MyWorker, num_workers: 2 }]
+)
+supervisor.on_record do |work, name, record|
+  puts "[#{name}] #{record.inspect}"
+end
+supervisor.add_work_item(Fractor::Work.new(input, ports: { log: log_port }))
+----
+
+In the worker:
+
+[source,ruby]
+----
+def process(work)
+  work.ports[:log] << [:start, work.input]
+  # ... compile ...
+  work.ports[:log] << [:done, work.input]
+  Fractor::WorkResult.new(result: result, work: work)
+end
+----
+
+Ports are shareable and survive the copy into the worker Ractor. The supervisor selects on them in the main loop, delivers records to the callbacks, and drains and closes the ports when the work item completes (result or error). Attach a port to a single work item only — it is closed on completion.
+
+=== Retries and worker respawn
+
+Retry failed work items with `max_retries` (default 0):
+
+[source,ruby]
+----
+supervisor = Fractor::Supervisor.new(
+  worker_pools: [{ worker_class: FlakyWorker }],
+  max_retries: 2     # each failed item is requeued up to 2 times
+)
+----
+
+A failed work item (an error result or a failed `WorkResult`) is requeued while attempts remain; only the final failure is recorded in `results.errors`.
+
+Spawn a replacement worker when a worker dies during an active run (Ruby 4):
+
+[source,ruby]
+----
+supervisor = Fractor::Supervisor.new(
+  worker_pools: [{ worker_class: MyWorker, num_workers: 4 }],
+  respawn_workers: true,   # default: false
+  max_respawns: 10         # per run; nil = unlimited
+)
+----
+
+A dead worker's in-flight work is requeued to a healthy worker (or a replacement).
+
+=== Weighted dispatch
+
+Large jobs can be weighted; `weight_budget` caps the total weight of in-flight work:
+
+[source,ruby]
+----
+supervisor = Fractor::Supervisor.new(
+  worker_pools: [{ worker_class: CompileWorker, num_workers: 8 }],
+  weight_budget: 16
+)
+supervisor.add_work_items([
+  Fractor::Work.new(input, weight: 8),   # default weight is 1
+  Fractor::Work.new(input, weight: 8),
+  Fractor::Work.new(input, weight: 8)    # deferred while 2 are in flight (16 >= 16)
+])
+----
+
 == Pipeline mode patterns
 
 === Custom work distribution

@@ -27,7 +27,7 @@ exclude_path = [
 ]
 
 # Check fragments (anchors)
-include_fragments = true
+include_fragments = "full"
 
 # Follow redirects
 max_redirects = 10

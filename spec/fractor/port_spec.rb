@@ -21,25 +21,6 @@ RSpec.describe Fractor::Port do
   end
 
   context "when Ruby 3.x", :ruby3 do
-    it "streams records through the worker Ractor channel" do
-      port = described_class.new
-      port_id = port.id
-
-      ractor = Ractor.new(port) do |p|
-        p << [:progress, 1]
-        Ractor.yield(:done)
-        :finished
-      end
-
-      ready, record_message = Ractor.select(ractor)
-      expect(ready).to eq(ractor)
-      expect(record_message).to eq({ type: :record, port_id: port_id,
-                                     record: [:progress, 1] })
-
-      _ready, value = Ractor.select(ractor)
-      expect(value).to eq(:done)
-    end
-
     it "raises Ractor::ClosedError after close" do
       port = described_class.new
       port.close

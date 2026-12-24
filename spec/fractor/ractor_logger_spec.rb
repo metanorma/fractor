@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "stringio"
 
 RSpec.describe Fractor::RactorLogger do
   around do |example|
@@ -21,30 +20,18 @@ RSpec.describe Fractor::RactorLogger do
 
   it "writes the warning to stderr" do
     described_class.debug!
-    output = StringIO.new
-    original_stderr = $stderr
-    $stderr = output
 
-    described_class.warn("warning message", ractor_name: "worker-1")
-
-    expect(output.string).to include("[WARN ]")
-    expect(output.string).to include("[worker-1] warning message")
-  ensure
-    $stderr = original_stderr
+    expect do
+      described_class.warn("warning message", ractor_name: "worker-1")
+    end.to output(/\[WARN \] \[worker-1\] warning message/).to_stderr
   end
 
   it "writes an exception backtrace to stderr" do
     described_class.debug!
-    output = StringIO.new
-    original_stderr = $stderr
-    $stderr = output
     error = RuntimeError.new("boom").tap { |e| e.set_backtrace(["specline:1"]) }
 
-    described_class.error("failed", ractor_name: "worker-1", exception: error)
-
-    expect(output.string).to include("RuntimeError: boom")
-    expect(output.string).to include("specline:1")
-  ensure
-    $stderr = original_stderr
+    expect do
+      described_class.error("failed", ractor_name: "worker-1", exception: error)
+    end.to output(/RuntimeError: boom.*specline:1/m).to_stderr
   end
 end

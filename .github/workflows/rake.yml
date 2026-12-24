@@ -20,9 +20,10 @@ jobs:
 
       - id: matrix
         run: |
-          # Local matrix with Ruby 4.0 and 4.1 preview added for testing
+          # Local matrix with Ruby 4.0 and 4.1 preview added for testing;
+          # ruby/setup-ruby has no Windows build for 4.1.0-preview2 yet.
           {
-            echo "value={\"ruby\": [{\"version\": \"3.1\", \"rubygems\": \"latest\", \"bundler\": \"default\", \"experimental\": false}, {\"version\": \"3.4\", \"rubygems\": \"default\", \"bundler\": \"default\", \"experimental\": false}, {\"version\": \"4.0\", \"rubygems\": \"default\", \"bundler\": \"default\", \"experimental\": true}, {\"version\": \"4.1.0-preview2\", \"rubygems\": \"default\", \"bundler\": \"default\", \"experimental\": true}], \"os\": [\"macos-latest\", \"ubuntu-latest\", \"windows-latest\"]}"
+            echo "value={\"include\":[{\"version\":\"3.1\",\"rubygems\":\"latest\",\"bundler\":\"default\",\"experimental\":false,\"os\":\"macos-latest\"},{\"version\":\"3.1\",\"rubygems\":\"latest\",\"bundler\":\"default\",\"experimental\":false,\"os\":\"ubuntu-latest\"},{\"version\":\"3.1\",\"rubygems\":\"latest\",\"bundler\":\"default\",\"experimental\":false,\"os\":\"windows-latest\"},{\"version\":\"3.4\",\"rubygems\":\"default\",\"bundler\":\"default\",\"experimental\":false,\"os\":\"macos-latest\"},{\"version\":\"3.4\",\"rubygems\":\"default\",\"bundler\":\"default\",\"experimental\":false,\"os\":\"ubuntu-latest\"},{\"version\":\"3.4\",\"rubygems\":\"default\",\"bundler\":\"default\",\"experimental\":false,\"os\":\"windows-latest\"},{\"version\":\"4.0\",\"rubygems\":\"default\",\"bundler\":\"default\",\"experimental\":true,\"os\":\"macos-latest\"},{\"version\":\"4.0\",\"rubygems\":\"default\",\"bundler\":\"default\",\"experimental\":true,\"os\":\"ubuntu-latest\"},{\"version\":\"4.0\",\"rubygems\":\"default\",\"bundler\":\"default\",\"experimental\":true,\"os\":\"windows-latest\"},{\"version\":\"4.1.0-preview2\",\"rubygems\":\"default\",\"bundler\":\"default\",\"experimental\":true,\"os\":\"macos-latest\"},{\"version\":\"4.1.0-preview2\",\"rubygems\":\"default\",\"bundler\":\"default\",\"experimental\":true,\"os\":\"ubuntu-latest\"}]}"
           } >> $GITHUB_OUTPUT
 
       - id: config
@@ -30,16 +31,16 @@ jobs:
           echo "default_ruby_version=3.4" >> $GITHUB_OUTPUT
 
   rake:
-    name: Test on Ruby ${{ matrix.ruby.version }} ${{ matrix.os }}
+    name: Test on Ruby ${{ matrix.version }} ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
 
     needs: prepare
 
     concurrency:
-      group: '${{ github.workflow }}-${{ matrix.os }}-${{ matrix.ruby.version }}-${{ github.head_ref || github.ref_name }}'
+      group: '${{ github.workflow }}-${{ matrix.os }}-${{ matrix.version }}-${{ github.head_ref || github.ref_name }}'
       cancel-in-progress: true
 
-    continue-on-error: ${{ matrix.ruby.experimental }}
+    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -58,9 +59,9 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: ${{ matrix.ruby.version }}
+          ruby-version: ${{ matrix.version }}
           bundler-cache: true
-          rubygems: ${{ matrix.ruby.rubygems }}
-          bundler: ${{ matrix.ruby.bundler }}
+          rubygems: ${{ matrix.rubygems }}
+          bundler: ${{ matrix.bundler }}
 
       - run: bundle exec rake

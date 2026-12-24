@@ -208,15 +208,18 @@ module Fractor
         ractor_tag = ractor_name ? "[#{ractor_name}] " : ""
         output = "[#{timestamp}] [#{level_tag}] #{ractor_tag}#{message}"
 
-        # Always use $stderr for immediate, unbuffered output
-        $stderr.puts(output)
+        # Kernel#warn writes to $stderr with no buffering. The explicit
+        # receiver is required: a bare +warn+ here resolves to this module's
+        # own public RactorLogger.warn, which calls +log+ again and recurses
+        # until SystemStackError.
+        Kernel.warn(output)
         $stderr.flush
 
         # If there's an exception, log the stack trace
         if exception
-          $stderr.puts("[#{timestamp}] [#{level_tag}] #{ractor_tag}#{exception.class}: #{exception.message}")
+          Kernel.warn("[#{timestamp}] [#{level_tag}] #{ractor_tag}#{exception.class}: #{exception.message}")
           exception.backtrace&.each do |line|
-            $stderr.puts("[#{timestamp}] [#{level_tag}] #{ractor_tag}    #{line}")
+            Kernel.warn("[#{timestamp}] [#{level_tag}] #{ractor_tag}    #{line}")
           end
           $stderr.flush
         end

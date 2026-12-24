@@ -20,9 +20,9 @@ jobs:
 
       - id: matrix
         run: |
-          # Local matrix with Ruby 4.0 added for testing
+          # Local matrix with Ruby 4.0 and 4.1 preview added for testing
           {
-            echo "value={\"ruby\": [{\"version\": \"3.1\", \"rubygems\": \"latest\", \"bundler\": \"default\", \"experimental\": false}, {\"version\": \"3.4\", \"rubygems\": \"default\", \"bundler\": \"default\", \"experimental\": false}, {\"version\": \"4.0\", \"rubygems\": \"default\", \"bundler\": \"default\", \"experimental\": true}], \"os\": [\"macos-latest\", \"ubuntu-latest\", \"windows-latest\"]}"
+            echo "value={\"ruby\": [{\"version\": \"3.1\", \"rubygems\": \"latest\", \"bundler\": \"default\", \"experimental\": false}, {\"version\": \"3.4\", \"rubygems\": \"default\", \"bundler\": \"default\", \"experimental\": false}, {\"version\": \"4.0\", \"rubygems\": \"default\", \"bundler\": \"default\", \"experimental\": true}, {\"version\": \"4.1.0-preview2\", \"rubygems\": \"default\", \"bundler\": \"default\", \"experimental\": true}], \"os\": [\"macos-latest\", \"ubuntu-latest\", \"windows-latest\"]}"
           } >> $GITHUB_OUTPUT
 
       - id: config

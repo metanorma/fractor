@@ -42,8 +42,7 @@ module Fractor
       # Note: We avoid accessing Fractor.config from ractor creation context
       class_level_timeout = @worker_class.worker_timeout
 
-      # In Ruby 4.0, workers don't create their own ports
-      # They receive response_port from main ractor when work is sent
+      # In Ruby 4.0, workers don't create ports; main sends response_port with work
       @ractor = Ractor.new(@name, @worker_class,
                            class_level_timeout) do |name, worker_cls, timeout_val|
         RactorLogger.debug(
@@ -57,10 +56,10 @@ module Fractor
                  else
                    worker_cls.new(name: name, timeout: timeout_val)
                  end
+        worker.setup
 
         # Main message processing loop
         loop do
-          # Receive work from the main ractor (blocks until message available)
           # In Ruby 4.0, main sends [work, response_port]
           received = Ractor.receive
           RactorLogger.debug("Received #{received.inspect}", ractor_name: name)
@@ -73,11 +72,9 @@ module Fractor
           end
 
           # Extract work and response_port
-          # Main should send [work, response_port]
           if received.is_a?(Array) && received.size == 2
             work, response_port = received
           else
-            # Legacy format for initialization or other messages
             work = received
             response_port = nil
           end
@@ -161,12 +158,14 @@ module Fractor
                                  processor: name }
             end
           end
+          worker.reset!
         end
       rescue Ractor::ClosedError
         RactorLogger.debug("Ractor closed", ractor_name: name)
       rescue StandardError => e
         RactorLogger.error("Unexpected error", ractor_name: name, exception: e)
       ensure
+        worker&.teardown
         RactorLogger.debug("Ractor shutting down", ractor_name: name)
       end
       RactorLogger.debug("Ractor instance created", ractor_name: name)

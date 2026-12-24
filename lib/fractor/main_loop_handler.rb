@@ -11,6 +11,7 @@ module Fractor
       @supervisor = supervisor
       @debug = debug
       @shutting_down = false
+      @retry_counts = Hash.new(0)
     end
 
     # Factory method to create the appropriate MainLoopHandler implementation
@@ -192,6 +193,14 @@ module Fractor
                        worker_name: wrapped_ractor.name,
                        worker_class: wrapped_ractor.worker_class)
 
+      # Requeue a failed work result when retries remain
+      if work_result.failure? && retry_failed_work?(work_result.work)
+        work_distribution_manager&.complete_work(wrapped_ractor)
+        work_distribution_manager&.distribute_to_idle_workers
+        assign_next_work_or_shutdown(wrapped_ractor)
+        return
+      end
+
       # Record result to error reporter
       error_reporter.record(work_result,
                             job_name: wrapped_ractor.worker_class.name)
@@ -205,6 +214,8 @@ module Fractor
 
       # The worker's in-flight work item is complete
       work_distribution_manager&.complete_work(wrapped_ractor)
+      work_distribution_manager&.distribute_to_idle_workers
+      after_work_completed(wrapped_ractor, work_result)
 
       # Send next piece of work
       assign_next_work_or_shutdown(wrapped_ractor)
@@ -225,6 +236,14 @@ module Fractor
       @supervisor.send(:trace_work, :failed, error_result.work,
                        worker_name: wrapped_ractor.name,
                        worker_class: wrapped_ractor.worker_class)
+
+      # Requeue the work item when retries remain
+      if retry_failed_work?(error_result.work)
+        work_distribution_manager&.complete_work(wrapped_ractor)
+        work_distribution_manager&.distribute_to_idle_workers
+        assign_next_work_or_shutdown(wrapped_ractor)
+        return
+      end
 
       # Record error to error reporter
       error_reporter.record(error_result,
@@ -252,9 +271,43 @@ module Fractor
 
       # The worker's in-flight work item is complete
       work_distribution_manager&.complete_work(wrapped_ractor)
+      work_distribution_manager&.distribute_to_idle_workers
+      after_work_completed(wrapped_ractor, error_result)
 
       # Send next piece of work even after an error
       assign_next_work_or_shutdown(wrapped_ractor)
+    end
+
+    # Hook called after a work item completes. Version-specific handlers
+    # override it (e.g. to drain side-channel ports).
+    #
+    # @param _wrapped_ractor [WrappedRactor] The worker
+    # @param _work_result [WorkResult] The completed result
+    # @return [void]
+    def after_work_completed(_wrapped_ractor, _work_result); end
+
+    # Requeue a failed work item when retries remain.
+    #
+    # @param work [Fractor::Work, nil] The failed work item
+    # @return [Boolean] true when the work item was requeued for retry
+    def retry_failed_work?(work)
+      return false unless work
+      return false unless max_retries.to_i.positive?
+
+      work_id = work.respond_to?(:id) ? work.id : work.object_id
+      return false if @retry_counts[work_id] >= max_retries
+
+      @retry_counts[work_id] += 1
+      puts "Retrying work item (#{@retry_counts[work_id]}/#{max_retries}): #{work.inspect}" if @debug
+      work_queue << work
+      true
+    end
+
+    # Maximum retries for failed work items.
+    #
+    # @return [Integer]
+    def max_retries
+      @supervisor.max_retries
     end
 
     # Record performance metrics for a completed job.
@@ -360,6 +413,10 @@ module Fractor
 
     def error_callbacks
       @supervisor.callback_registry.error_callbacks
+    end
+
+    def record_callbacks
+      @supervisor.callback_registry.record_callbacks
     end
 
     # Check if running on Windows with Ruby 3.4

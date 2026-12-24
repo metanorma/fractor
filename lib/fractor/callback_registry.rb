@@ -5,7 +5,7 @@ module Fractor
   # Provides a clean interface for registering and invoking callbacks with proper
   # error handling and isolation.
   class CallbackRegistry
-    attr_reader :work_callbacks, :error_callbacks
+    attr_reader :work_callbacks, :error_callbacks, :record_callbacks
 
     # Initialize a new callback registry.
     #
@@ -13,6 +13,7 @@ module Fractor
     def initialize(debug: false)
       @work_callbacks = []
       @error_callbacks = []
+      @record_callbacks = []
       @debug = debug
     end
 
@@ -38,6 +39,19 @@ module Fractor
     #   end
     def register_error_callback(&block)
       @error_callbacks << block
+    end
+
+    # Register a record callback.
+    # The callback receives (work, name, record) for every record a worker
+    # sends through a work item's side-channel port.
+    #
+    # @yield Block that handles a record
+    # @example
+    #   registry.register_record_callback do |work, name, record|
+    #     logger.info("#{work.inspect} #{name}: #{record}")
+    #   end
+    def register_record_callback(&block)
+      @record_callbacks << block
     end
 
     # Check if there are any work callbacks registered.
@@ -91,6 +105,7 @@ module Fractor
     def clear
       @work_callbacks.clear
       @error_callbacks.clear
+      @record_callbacks.clear
     end
 
     # Get the total number of registered callbacks.
@@ -100,6 +115,7 @@ module Fractor
       {
         work: @work_callbacks.size,
         error: @error_callbacks.size,
+        record: @record_callbacks.size,
       }
     end
   end

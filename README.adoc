@@ -3,7 +3,7 @@
 image:https://img.shields.io/gem/v/fractor.svg[RubyGems Version, link=https://rubygems.org/gems/fractor]
 image:https://img.shields.io/github/license/metanorma/fractor.svg[License, link=https://github.com/metanorma/fractor/blob/main/LICENSE]
 image:https://github.com/metanorma/fractor/actions/workflows/rake.yml/badge.svg[Build Status, link=https://github.com/metanorma/fractor/actions/workflows/rake.yml]
-image:https://img.shields.io/badge/ruby-3.0%20%E2%86%92%204.0%2B-ruby.svg[Ruby 3.0 to 4.0+, link=https://www.ruby-lang.org]
+image:https://img.shields.io/badge/ruby-3.0%20%E2%86%92%204.1%2B-ruby.svg[Ruby 3.0 to 4.1+, link=https://www.ruby-lang.org]
 
 Fractor is a lightweight Ruby framework for parallel processing using Ractors
 (Ruby Actors).
@@ -17,7 +17,7 @@ Fractor fully supports both **Ruby 3.x** and **Ruby 4.0+**:
 
 * *Ruby 3.0+*: Uses `Ractor.yield` for message passing from workers
 
-* *Ruby 4.0+*: Uses `Ractor::Port` for more efficient communication patterns
+* *Ruby 4.0+* (including 4.1): Uses `Ractor::Port` for more efficient communication patterns
 
 Fractor automatically detects your Ruby version and uses the appropriate
 internal implementation. The user-facing API is identical across versions --

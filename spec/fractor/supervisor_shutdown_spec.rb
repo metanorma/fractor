@@ -46,8 +46,12 @@ RSpec.describe "Fractor::Supervisor Shutdown Scenarios" do
         supervisor.run
       end
 
-      # Wait a moment for work to be processed
-      sleep(0.5)
+      # Wait for the work to be processed
+      deadline = Time.now + 10
+      while (supervisor.results.results.size + supervisor.results.errors.size) < 3 &&
+          Time.now < deadline
+        sleep(0.05)
+      end
 
       # Stop the supervisor
       supervisor.stop

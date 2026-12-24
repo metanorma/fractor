@@ -12,7 +12,8 @@ module Fractor
   # Supervises multiple WrappedRactors, distributes work, and aggregates results.
   class Supervisor
     attr_reader :work_queue, :workers, :results, :worker_pools, :debug,
-                :error_reporter, :logger, :performance_monitor, :callback_registry
+                :error_reporter, :logger, :performance_monitor, :callback_registry,
+                :max_retries
 
     # Initializes the Supervisor.
     # - worker_pools: An array of worker pool configurations, each containing:
@@ -25,9 +26,21 @@ module Fractor
     # - tracer_enabled: Optional override for ExecutionTracer (nil uses global setting).
     # - tracer_stream: Optional trace stream for this Supervisor (nil uses global setting).
     # - enable_performance_monitoring: Enable performance monitoring (latency, throughput, etc.).
+    # - respawn_workers: Spawn a replacement worker when a worker is removed during an active run.
+    # - max_respawns: Maximum number of worker respawns per run (nil = unlimited).
+    # - max_retries: Retries for a failed work item before the failure is recorded (0 = no retries).
+    # - weight_budget: Cap on the total weight of in-flight work (nil = no cap; see Work#weight).
     def initialize(worker_pools: [], continuous_mode: false, debug: false, logger: nil,
-                   tracer_enabled: nil, tracer_stream: nil, enable_performance_monitoring: false)
+                   tracer_enabled: nil, tracer_stream: nil, enable_performance_monitoring: false,
+                   respawn_workers: false, max_respawns: 10, max_retries: 0, weight_budget: nil)
       @debug = debug || ENV["FRACTOR_DEBUG"] == "1"
+      @respawn_workers = respawn_workers
+      @max_respawns = max_respawns
+      @respawns = 0
+      @max_retries = max_retries
+      @weight_budget = weight_budget
+      @stop_requested = false
+      @main_loop_handler = nil
       @logger = logger # Store instance-specific logger for isolation
       @tracer_enabled = tracer_enabled
       @tracer_stream = tracer_stream
@@ -104,6 +117,7 @@ module Fractor
         debug: @debug,
         continuous_mode: @continuous_mode,
         performance_monitor: @performance_monitor,
+        weight_budget: @weight_budget,
       )
 
       # Initialize shutdown handler (manages graceful shutdown)
@@ -182,6 +196,14 @@ module Fractor
     # Example: supervisor.on_error { |err, worker, klass| puts "Error in #{klass}: #{err.error}" }
     def on_error(&)
       @callback_registry.register_error_callback(&)
+    end
+
+    # Register a callback to receive records sent by workers through a work
+    # item's side-channel ports (see Fractor::Work#ports).
+    # The callback receives (work, port_name, record).
+    # Example: supervisor.on_record { |work, name, record| ... }
+    def on_record(&)
+      @callback_registry.register_record_callback(&)
     end
 
     # Starts the worker Ractors for all worker pools.
@@ -309,13 +331,21 @@ module Fractor
     # Runs the main processing loop.
     def run
       setup_signal_handler
+      @stop_requested = false
+      @running = true
+      @main_loop_handler = MainLoopHandler.create(self, debug: @debug)
       start_workers
 
-      @running = true
-
-      # Distribute any work that was added before run() was called
-      # This is critical for Ruby 4.0 where workers need explicit work distribution
-      if @work_distribution_manager
+      if @stop_requested
+        # stop was requested while workers were starting
+        @workers.each do |worker|
+          worker.send(:shutdown)
+        rescue StandardError
+          nil
+        end
+      elsif @work_distribution_manager
+        # Distribute any work that was added before run() was called
+        # This is critical for Ruby 4.0 where workers need explicit work distribution
         distributed = @work_distribution_manager.distribute_to_idle_workers
         puts "Distributed initial work to #{distributed} idle workers (work_queue.size: #{@work_queue.size})" if @debug
       end
@@ -327,7 +357,6 @@ module Fractor
 
       begin
         # Run the main event loop through MainLoopHandler
-        @main_loop_handler = MainLoopHandler.create(self, debug: @debug)
         @main_loop_handler.run_loop
       rescue ShutdownSignal => e
         puts "Shutdown signal caught: #{e.message}" if @debug
@@ -358,6 +387,7 @@ module Fractor
     # Stop the supervisor (for continuous mode)
     def stop
       puts "Stopping supervisor..." if @debug
+      @stop_requested = true
 
       # Initiate shutdown in main loop handler first, so it continues
       # processing shutdown acknowledgments even after @running = false
@@ -387,6 +417,30 @@ module Fractor
       # Send shutdown signals but don't wait for workers to close
       # The caller (e.g., ContinuousServer) should wait for the main loop thread
       @shutdown_handler.shutdown
+    end
+
+    # Spawn a replacement worker in the pool after a worker was removed
+    # (dead Ractor or closed response port) while the run is active.
+    #
+    # @param worker_class [Class] The worker class of the removed worker
+    # @return [WrappedRactor, nil] the new worker, or nil when respawning is
+    #   disabled or the respawn limit has been reached
+    def respawn_worker(worker_class)
+      return nil unless @respawn_workers
+      return nil if @max_respawns && @respawns >= @max_respawns
+
+      response_port = Ractor::Port.new if Fractor::RUBY_4_0_OR_HIGHER
+      wrapped_ractor = WrappedRactor.create(
+        "worker #{worker_class}:respawn-#{@respawns + 1}",
+        worker_class,
+        response_port: response_port,
+      )
+      wrapped_ractor.start
+      @respawns += 1
+      @ractors_map[wrapped_ractor.ractor] = wrapped_ractor if wrapped_ractor.ractor
+      @workers << wrapped_ractor
+      @work_distribution_manager&.mark_worker_idle(wrapped_ractor)
+      wrapped_ractor
     end
 
     private

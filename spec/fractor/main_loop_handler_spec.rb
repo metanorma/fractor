@@ -26,7 +26,8 @@ RSpec.describe Fractor::MainLoopHandler do
                     work_queue: Queue.new,
                     workers: [],
                     results: Fractor::ResultAggregator.new,
-                    error_reporter: Fractor::ErrorReporter.new)
+                    error_reporter: Fractor::ErrorReporter.new,
+                    max_retries: 0)
   end
 
   let(:handler) { described_class.create(supervisor, debug: false) }
@@ -289,6 +290,7 @@ RSpec.describe Fractor::MainLoopHandler do
       allow(supervisor).to receive(:send)
       allow(work_distribution_manager).to receive(:assign_work_to_worker).and_return(true)
       allow(work_distribution_manager).to receive(:complete_work)
+      allow(work_distribution_manager).to receive(:distribute_to_idle_workers)
     end
 
     it "adds result to results aggregator" do
@@ -330,6 +332,7 @@ RSpec.describe Fractor::MainLoopHandler do
       allow(supervisor).to receive(:send)
       allow(work_distribution_manager).to receive(:assign_work_to_worker).and_return(true)
       allow(work_distribution_manager).to receive(:complete_work)
+      allow(work_distribution_manager).to receive(:distribute_to_idle_workers)
     end
 
     it "adds error result to results aggregator" do

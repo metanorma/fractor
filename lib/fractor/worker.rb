@@ -75,6 +75,24 @@ module Fractor
             "Subclasses must implement the 'process' method."
     end
 
+    # Lifecycle hook called once inside the worker Ractor when it starts
+    # (after #initialize). Override to bind per-Ractor state.
+    #
+    # @return [void]
+    def setup; end
+
+    # Lifecycle hook called inside the worker Ractor after each job completes
+    # (success or error), before the next job. Override to clear per-job state.
+    #
+    # @return [void]
+    def reset!; end
+
+    # Lifecycle hook called inside the worker Ractor when it shuts down.
+    # Override to release per-Ractor resources.
+    #
+    # @return [void]
+    def teardown; end
+
     # Get the timeout for this worker instance.
     # Uses the class-level timeout if not overridden.
     # Note: This method is safe to call from within ractors as it only

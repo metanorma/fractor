@@ -45,6 +45,7 @@ module Fractor
                  else
                    worker_cls.new(name: name, timeout: timeout_val)
                  end
+        worker.setup
 
         loop do
           # Ractor.receive will block until a message is received
@@ -125,12 +126,14 @@ module Fractor
             Ractor.yield({ type: :error, result: error_result,
                            processor: name })
           end
+          worker.reset!
         end
       rescue Ractor::ClosedError
         RactorLogger.debug("Ractor closed", ractor_name: @name)
       rescue StandardError => e
         RactorLogger.error("Unexpected error", ractor_name: @name, exception: e)
       ensure
+        worker&.teardown
         RactorLogger.debug("Ractor shutting down", ractor_name: @name)
       end
       RactorLogger.debug("Ractor instance created: #{@ractor}",

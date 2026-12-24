@@ -10,7 +10,8 @@ module Fractor
     attr_reader :idle_workers
 
     def initialize(work_queue, workers, ractors_map, debug: false,
-                   continuous_mode: false, performance_monitor: nil)
+                   continuous_mode: false, performance_monitor: nil,
+                   weight_budget: nil)
       @work_queue = work_queue
       @workers = workers
       @ractors_map = ractors_map
@@ -20,6 +21,7 @@ module Fractor
       @idle_workers = []
       @work_start_times = {}
       @in_flight_work = {}
+      @weight_budget = weight_budget
     end
 
     # Update the workers reference after workers are created
@@ -39,6 +41,9 @@ module Fractor
       if wrapped_ractor && !wrapped_ractor.closed?
         if @work_queue.empty?
           puts "Work queue empty. Not sending new work to Ractor #{wrapped_ractor.name}." if @debug
+          false
+        elsif weight_budget_reached?
+          puts "Weight budget reached (#{in_flight_weight}/#{@weight_budget}); deferring work for #{wrapped_ractor.name}." if @debug
           false
         else
           work_item = @work_queue.pop # Now directly a Work object
@@ -69,8 +74,8 @@ module Fractor
       else
         puts "Attempted to send work to an invalid or closed Ractor: #{wrapped_ractor&.name || 'unknown'}." if @debug
         # Remove from map if found but closed
-        if wrapped_ractor && @ractors_map.key?(wrapped_ractor.ractor)
-          @ractors_map.delete(wrapped_ractor.ractor)
+        if wrapped_ractor
+          @ractors_map.delete_if { |_ractor, w| w.equal?(wrapped_ractor) }
         end
         false
       end
@@ -97,7 +102,7 @@ module Fractor
     # @return [Integer] Number of workers that received work
     def distribute_to_idle_workers
       distributed = 0
-      while !@work_queue.empty? && !@idle_workers.empty?
+      while !@work_queue.empty? && !@idle_workers.empty? && !weight_budget_reached?
         worker = @idle_workers.shift
         if assign_work_to_worker(worker)
           puts "Sent work to idle worker #{worker.name}" if @debug
@@ -177,6 +182,20 @@ module Fractor
 
       @work_queue << work_item
       work_item
+    end
+
+    # Total weight of the work items currently being processed.
+    #
+    # @return [Numeric]
+    def in_flight_weight
+      @in_flight_work.values.sum { |work| work.respond_to?(:weight) ? work.weight : 1 }
+    end
+
+    # Whether the in-flight work weight has reached the configured budget.
+    #
+    # @return [Boolean]
+    def weight_budget_reached?
+      @weight_budget && in_flight_weight >= @weight_budget
     end
 
     # Get current worker status summary.

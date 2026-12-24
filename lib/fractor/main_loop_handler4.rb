@@ -24,6 +24,8 @@ module Fractor
         log_processing_status(processed_count)
 
         active_items = get_active_items(port_to_worker)
+        record_ports = job_record_ports
+        active_items.concat(record_ports.keys)
 
         # Check for new work from callbacks if in continuous mode
         process_work_callbacks if continuous_mode? && @supervisor.callback_registry.has_work_callbacks?
@@ -35,6 +37,12 @@ module Fractor
         # Wait for next message from any active ractor or port
         ready_item, message = select_from_mixed(active_items, port_to_worker)
         next unless ready_item
+
+        # Deliver a side-channel record to the record callbacks
+        if (record_owner = record_ports[ready_item])
+          deliver_record(record_owner[0], record_owner[1], message)
+          next
+        end
 
         # A worker Ractor terminated; drain its queued responses and remove it
         if message.nil? && ready_item.is_a?(Ractor)
@@ -365,6 +373,88 @@ processed_count)
       work_distribution_manager&.mark_worker_busy(wrapped_ractor)
       requeued = work_distribution_manager&.requeue_in_flight_work(wrapped_ractor)
       work_distribution_manager&.distribute_to_idle_workers if requeued
+      respawn_after_removal(wrapped_ractor.worker_class)
+    end
+
+    # Spawn a replacement worker when the run is still active and respawning
+    # is enabled.
+    #
+    # @param worker_class [Class] The worker class of the removed worker
+    # @return [void]
+    def respawn_after_removal(worker_class)
+      return if @shutting_down
+      return unless continuous_mode? || get_processed_count < total_work_count
+
+      @supervisor.respawn_worker(worker_class)
+    end
+
+    # Collect the side-channel ports of the work items currently in flight.
+    #
+    # @return [Hash] Mapping of Ractor::Port => [Fractor::Work, Symbol]
+    def job_record_ports
+      port_map = {}
+      manager = work_distribution_manager
+      return port_map unless manager
+
+      workers.each do |wrapped_ractor|
+        work_item = manager.in_flight_work(wrapped_ractor)
+        next unless work_item.respond_to?(:ports)
+
+        work_item.ports.each do |name, port|
+          next if port.closed?
+
+          port_map[port] = [work_item, name]
+        end
+      end
+      port_map
+    end
+
+    # Deliver a record from a job side-channel port to record callbacks.
+    #
+    # @param work [Fractor::Work] The work item the port belongs to
+    # @param name [Symbol] The port name
+    # @param record [Object] The record sent by the worker
+    # @return [void]
+    def deliver_record(work, name, record)
+      record_callbacks.each do |callback|
+        callback.call(work, name, record)
+      rescue StandardError => e
+        puts "Error in record callback: #{e.message}" if @debug
+      end
+    end
+
+    # Drain any records left on the completed work item's side-channel ports,
+    # then close the ports.
+    #
+    # @param _wrapped_ractor [WrappedRactor] The worker
+    # @param work_result [WorkResult] The completed result
+    # @return [void]
+    def after_work_completed(_wrapped_ractor, work_result)
+      work = work_result&.work
+      return unless work.respond_to?(:ports)
+
+      work.ports.each do |name, port|
+        drain_record_port(work, name, port)
+      end
+    end
+
+    # Drain a single side-channel port: close it, deliver queued records and
+    # stop when the port reports ClosedError.
+    #
+    # @param work [Fractor::Work] The work item the port belongs to
+    # @param name [Symbol] The port name
+    # @param port [Ractor::Port] The side-channel port
+    # @return [void]
+    def drain_record_port(work, name, port)
+      return if port.closed?
+
+      port.close
+      loop do
+        _ready, record = Ractor.select(port)
+        deliver_record(work, name, record)
+      end
+    rescue Ractor::ClosedError
+      nil
     end
 
     # Process a message from a ractor or port (Ruby 4.0+).

@@ -13,7 +13,7 @@ Ruby 3.0+.
 Fractor supports:
 
 * **Ruby 3.0 - 3.x**: Full support using `Ractor.yield` for message passing
-* **Ruby 4.0+**: Full support using `Ractor::Port` for improved communication patterns
+* **Ruby 4.0+** (including 4.1): Full support using `Ractor::Port` for improved communication patterns
 
 The user-facing API is identical across both versions. Fractor automatically
 detects your Ruby version and uses the appropriate internal implementation. See

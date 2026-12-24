@@ -129,12 +129,20 @@ module Fractor
           worker.reset!
         end
       rescue Ractor::ClosedError
-        RactorLogger.debug("Ractor closed", ractor_name: @name)
-      rescue StandardError => e
-        RactorLogger.error("Unexpected error", ractor_name: @name, exception: e)
+        RactorLogger.debug("Ractor closed", ractor_name: name)
+      rescue Exception => e
+        # Rescue all exceptions (including SystemExit) so the Ractor always
+        # terminates normally: Ractor.select in Ruby 3.4 blocks forever on a
+        # Ractor that terminated with SystemExit while other Ractors are
+        # blocked, whereas a normal termination wakes the select with nil and
+        # lets the main loop reap the worker.
+        RactorLogger.error("Unexpected error", ractor_name: name, exception: e)
       ensure
-        worker&.teardown
-        RactorLogger.debug("Ractor shutting down", ractor_name: @name)
+        begin
+          worker&.teardown
+        rescue Exception => e
+          RactorLogger.error("Error in worker teardown", ractor_name: name, exception: e)
+        end        RactorLogger.debug("Ractor shutting down", ractor_name: name)
       end
       RactorLogger.debug("Ractor instance created: #{@ractor}",
                          ractor_name: @name)

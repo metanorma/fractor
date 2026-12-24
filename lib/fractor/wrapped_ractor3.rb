@@ -142,7 +142,8 @@ module Fractor
           worker&.teardown
         rescue Exception => e
           RactorLogger.error("Error in worker teardown", ractor_name: name, exception: e)
-        end        RactorLogger.debug("Ractor shutting down", ractor_name: name)
+        end
+        RactorLogger.debug("Ractor shutting down", ractor_name: name)
       end
       RactorLogger.debug("Ractor instance created: #{@ractor}",
                          ractor_name: @name)

@@ -27,7 +27,8 @@ RSpec.describe Fractor::Port do
 
       ractor = Ractor.new(port) do |p|
         p << [:progress, 1]
-        :done
+        Ractor.yield(:done)
+        :finished
       end
 
       ready, record_message = Ractor.select(ractor)

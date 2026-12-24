@@ -209,14 +209,14 @@ module Fractor
         output = "[#{timestamp}] [#{level_tag}] #{ractor_tag}#{message}"
 
         # Always use $stderr for immediate, unbuffered output
-        warn(output)
+        $stderr.puts(output)
         $stderr.flush
 
         # If there's an exception, log the stack trace
         if exception
-          warn("[#{timestamp}] [#{level_tag}] #{ractor_tag}#{exception.class}: #{exception.message}")
+          $stderr.puts("[#{timestamp}] [#{level_tag}] #{ractor_tag}#{exception.class}: #{exception.message}")
           exception.backtrace&.each do |line|
-            warn("[#{timestamp}] [#{level_tag}] #{ractor_tag}    #{line}")
+            $stderr.puts("[#{timestamp}] [#{level_tag}] #{ractor_tag}    #{line}")
           end
           $stderr.flush
         end

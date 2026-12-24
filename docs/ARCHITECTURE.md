@@ -306,6 +306,59 @@ graph LR
     G --> H[Formatted error output]
 ```
 
+## Side-Channel Ports and Lifecycle
+
+### Side-channel records
+
+A work item may carry named ports (`Fractor::Work#ports`). Workers send
+records to a port (`work.ports[:log] << record`); the supervisor delivers
+them to `Supervisor#on_record` callbacks and closes the work item's ports
+when it completes.
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Supervisor
+    participant Worker as Worker Ractor
+    participant Port as Fractor::Port
+
+    User->>Supervisor: Work.new(input, ports: { log: port })
+    User->>Supervisor: on_record { |work, name, record| ... }
+    Supervisor->>Worker: work (copied)
+    Worker->>Port: port << [:start, input]
+    Port-->>Supervisor: record
+    Supervisor-->>User: on_record(work, :log, [:start, input])
+    Worker->>Supervisor: WorkResult
+    Supervisor->>Port: close
+```
+
+On Ruby 4.0+ `Fractor::Port` is `Ractor::Port` and the main loop selects on
+in-flight work ports directly. On Ruby 3.x `Fractor::Port#<<` yields a
+`:record` message over the worker's `Ractor.yield` channel and the main loop
+routes it using the work item's in-flight state.
+
+### Worker lifecycle hooks
+
+| Hook | When |
+|------|------|
+| `setup` | once inside the worker Ractor after `initialize` |
+| `reset!` | after each job (success or error) |
+| `teardown` | on worker shutdown; batch mode waits for it before `run` returns |
+
+### Retries, dead-worker recovery, respawn and weighting
+
+* `Supervisor#max_retries` requeues failed work items (error messages and
+  failed `WorkResult`s) while attempts remain; only the final failure is
+  recorded.
+* A worker that dies (uncaught exception or closed response port) is removed
+  and its in-flight work is requeued to a healthy worker. With
+  `respawn_workers: true`, a replacement is spawned up to `max_respawns`.
+  Ruby 3.x detects dead workers via `Ractor::RemoteError` from `Ractor.select`
+  and liveness checks; Ruby 4.0+ detects them by selecting on worker Ractors
+  and response ports.
+* `Work#weight` (default 1) and `Supervisor#weight_budget` cap the total
+  weight of in-flight work.
+
 ## Key Design Principles
 
 1. **Function-Driven**: Work is defined as input → processing → output
@@ -314,4 +367,4 @@ graph LR
 4. **Isolation**: Each Worker runs in its own Ractor with isolated memory
 5. **Scalability**: Automatically distribute work across available workers
 6. **Fault Tolerance**: Errors are captured without crashing other workers
-7. **Version Compatibility**: Separate implementations for Ruby 3.x and 4.0+
+7. **Version Compatibility**: Separate implementations for Ruby 3.x and 4.0+, with identical behavior for hooks, ports, retries, dead-worker recovery, respawn and weighting

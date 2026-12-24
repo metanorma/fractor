@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "fileutils"
 require "tmpdir"
 
 module ResilienceSpec
@@ -25,6 +26,32 @@ module ResilienceSpec
   class AlwaysFailWorker < Fractor::Worker
     def process(work)
       Fractor::WorkResult.new(error: "always fails", work: work)
+    end
+  end
+
+  class FatalInitWorker < Fractor::Worker
+    def initialize(name: nil, **options)
+      super
+      Ractor.receive
+      raise SystemExit, "fatal error during worker initialization"
+    end
+  end
+
+  class RespawnOnceWorker < Fractor::Worker
+    MARKER = File.join(Dir.tmpdir,
+                       "fractor_respawn_#{Process.pid}_#{rand(1_000_000)}").freeze
+
+    def setup
+      if File.exist?(MARKER)
+        @ready = true
+      else
+        File.write(MARKER, "1")
+        raise SystemExit, "fatal setup on first start"
+      end
+    end
+
+    def process(work)
+      Fractor::WorkResult.new(result: work.input * 2, work: work)
     end
   end
 end
@@ -63,6 +90,50 @@ RSpec.describe "Pool resilience" do
       expect(supervisor.results.results).to be_empty
       expect(supervisor.results.errors.size).to eq(1)
       expect(supervisor.results.errors.first.error).to eq("always fails")
+    end
+  end
+
+  describe "dead worker recovery" do
+    it "requeues in-flight work from a dead worker and completes it" do
+      supervisor = Fractor::Supervisor.new(
+        worker_pools: [
+          { worker_class: ResilienceSpec::FatalInitWorker, num_workers: 1 },
+          { worker_class: ResilienceSpec::HealthyWorker, num_workers: 1 },
+        ],
+      )
+      supervisor.add_work_item(Fractor::Work.new(21))
+
+      Timeout.timeout(10) { supervisor.run }
+
+      expect(supervisor.results.results.map(&:result)).to eq([42])
+      expect(supervisor.results.errors).to be_empty
+      expect(supervisor.workers.map(&:worker_class))
+        .not_to include(ResilienceSpec::FatalInitWorker)
+    end
+  end
+
+  describe "automatic respawn" do
+    it "replaces a worker that dies during an active run" do
+      marker = ResilienceSpec::RespawnOnceWorker::MARKER
+      FileUtils.rm_f(marker)
+
+      supervisor = Fractor::Supervisor.new(
+        worker_pools: [
+          { worker_class: ResilienceSpec::RespawnOnceWorker, num_workers: 1 },
+        ],
+        respawn_workers: true,
+        max_respawns: 1,
+      )
+      supervisor.add_work_item(Fractor::Work.new(21))
+
+      Timeout.timeout(10) { supervisor.run }
+
+      expect(supervisor.results.results.map(&:result)).to eq([42])
+      expect(supervisor.results.errors).to be_empty
+      expect(supervisor.workers.size).to eq(1)
+      expect(supervisor.workers.first.name).to include("respawn-1")
+    ensure
+      FileUtils.rm_f(marker) if marker
     end
   end
 

@@ -320,7 +320,13 @@ report.pretty_print
 # Fractor selects the correct one automatically
 ```
 
-**Solution**: Ensure you're using the latest Fractor version which handles version differences automatically.
+3. **Side-channel ports**:
+```ruby
+# Use Fractor::Port.new for Work#ports; it is a Ractor::Port on Ruby 4.0+
+# and streams records over Ractor.yield on Ruby 3.x
+```
+
+**Solution**: Ensure you're using the latest Fractor version which handles version differences automatically. Lifecycle hooks, side-channel ports, retries, dead-worker recovery, respawn and weighted dispatch behave identically on Ruby 3.x and Ruby 4.0+.
 
 ## Debugging Tips
 

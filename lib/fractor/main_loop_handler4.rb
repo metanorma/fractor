@@ -13,13 +13,13 @@ module Fractor
         # REBUILD ON EACH ITERATION to handle terminated workers
         port_to_worker = build_port_to_worker_map
 
-        # Remove workers whose Ractors terminated, requeueing their in-flight work
-        reap_terminated_workers(port_to_worker)
-
         processed_count = get_processed_count
 
         # Check loop termination condition
         break unless should_continue_running?(processed_count)
+
+        # Remove workers whose Ractors terminated, requeueing their in-flight work
+        reap_terminated_workers(port_to_worker)
 
         log_processing_status(processed_count)
 
@@ -57,8 +57,12 @@ module Fractor
 
       puts "Main loop finished." if @debug
 
-      # Clean up ractors map after batch mode completion
-      cleanup_ractors_map unless continuous_mode?
+      return if continuous_mode?
+
+      # Shut down remaining workers so their teardown hooks run, then clean up
+      # the ractors map
+      shutdown_batch_workers
+      cleanup_ractors_map
     end
 
     # Clean up the ractors map after batch processing.
@@ -361,31 +365,8 @@ processed_count)
     # @param port_to_worker [Hash] Mapping of Ractor::Port => WrappedRactor
     # @return [void]
     def remove_worker(wrapped_ractor, port_to_worker)
-      ractor = wrapped_ractor.ractor
-      if ractor
-        ractors_map.delete(ractor)
-      else
-        ractors_map.delete_if { |_key, value| value.equal?(wrapped_ractor) }
-      end
-      workers.delete(wrapped_ractor)
       port_to_worker.delete(wrapped_ractor.response_port)
-
-      work_distribution_manager&.mark_worker_busy(wrapped_ractor)
-      requeued = work_distribution_manager&.requeue_in_flight_work(wrapped_ractor)
-      work_distribution_manager&.distribute_to_idle_workers if requeued
-      respawn_after_removal(wrapped_ractor.worker_class)
-    end
-
-    # Spawn a replacement worker when the run is still active and respawning
-    # is enabled.
-    #
-    # @param worker_class [Class] The worker class of the removed worker
-    # @return [void]
-    def respawn_after_removal(worker_class)
-      return if @shutting_down
-      return unless continuous_mode? || get_processed_count < total_work_count
-
-      @supervisor.respawn_worker(worker_class)
+      super(wrapped_ractor)
     end
 
     # Collect the side-channel ports of the work items currently in flight.
@@ -407,20 +388,6 @@ processed_count)
         end
       end
       port_map
-    end
-
-    # Deliver a record from a job side-channel port to record callbacks.
-    #
-    # @param work [Fractor::Work] The work item the port belongs to
-    # @param name [Symbol] The port name
-    # @param record [Object] The record sent by the worker
-    # @return [void]
-    def deliver_record(work, name, record)
-      record_callbacks.each do |callback|
-        callback.call(work, name, record)
-      rescue StandardError => e
-        puts "Error in record callback: #{e.message}" if @debug
-      end
     end
 
     # Drain any records left on the completed work item's side-channel ports,

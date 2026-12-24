@@ -14,6 +14,10 @@ module Fractor
         # Check loop termination condition
         break unless should_continue_running?(processed_count)
 
+        # Remove workers whose Ractors terminated, requeueing their in-flight
+        # work and respawning replacements when enabled
+        reap_terminated_workers
+
         log_processing_status(processed_count)
 
         active_ractors = get_active_ractors
@@ -34,8 +38,12 @@ module Fractor
 
       puts "Main loop finished." if @debug
 
-      # Clean up ractors map after batch mode completion
-      cleanup_ractors_map unless continuous_mode?
+      return if continuous_mode?
+
+      # Shut down remaining workers and consume their shutdown
+      # acknowledgments so their teardown hooks run before returning
+      shutdown_batch_workers
+      cleanup_ractors_map
     end
 
     private
@@ -48,6 +56,79 @@ module Fractor
       ractors_map.keys.reject do |ractor|
         ractor == wakeup_ractor && !(continuous_mode? && @supervisor.callback_registry.has_work_callbacks?)
       end
+    end
+
+    # Remove workers whose Ractors have terminated, requeueing their
+    # in-flight work and respawning replacements when enabled.
+    #
+    # @return [void]
+    def reap_terminated_workers
+      workers.dup.each do |wrapped_ractor|
+        next unless wrapped_ractor.is_a?(WrappedRactor)
+        next unless wrapped_ractor.closed?
+
+        puts "Removing terminated worker: #{wrapped_ractor.name}" if @debug
+        remove_worker(wrapped_ractor)
+      end
+    end
+
+    # Remove a dead worker after Ractor.select raised for it.
+    #
+    # @param ractor [Ractor, nil] The dead Ractor reported by the error
+    # @return [void]
+    def handle_dead_ractor(ractor)
+      wrapped_ractor = ractor ? ractors_map[ractor] : nil
+      unless wrapped_ractor.is_a?(WrappedRactor)
+        wrapped_ractor = workers.find(&:closed?)
+      end
+
+      if wrapped_ractor
+        remove_worker(wrapped_ractor)
+      elsif ractor
+        ractors_map.delete(ractor)
+      end
+    end
+
+    # Shut down all workers after batch processing completes. Ruby 3.x workers
+    # block inside Ractor.yield when acknowledging shutdown, so the main loop
+    # must consume those acknowledgments for the workers to reach their
+    # teardown hooks and terminate.
+    #
+    # @param timeout [Numeric] Maximum seconds to wait for workers to close
+    # @return [void]
+    def shutdown_batch_workers(timeout: 5)
+      workers.dup.each do |worker|
+        next if worker.closed?
+
+        begin
+          worker.send(:shutdown)
+        rescue StandardError
+          nil
+        end
+      end
+
+      deadline = Time.now + timeout
+      until workers.all?(&:closed?)
+        break if Time.now >= deadline
+
+        active = ractors_map.keys.select do |ractor|
+          ractors_map[ractor].is_a?(WrappedRactor)
+        end
+        if active.empty?
+          sleep(0.005)
+          next
+        end
+
+        begin
+          ready_ractor, message = Ractor.select(*active)
+          process_message(ready_ractor, message) if message
+        rescue Ractor::RemoteError => e
+          handle_dead_ractor(e.ractor)
+        rescue Ractor::ClosedError, Ractor::Error
+          sleep(0.005)
+        end
+      end
+      workers.each(&:closed?)
     end
 
     # Check for new work from callbacks in continuous mode.
@@ -96,24 +177,37 @@ module Fractor
 
     # Wait for a message from any active ractor (Ruby 3.x).
     # Uses a timeout on Windows Ruby 3.4 to detect stuck ractors.
+    # A dead worker raises Ractor::RemoteError from Ractor.select; the dead
+    # worker is removed, its in-flight work requeued and (when enabled) a
+    # replacement respawned.
     #
     # @param active_ractors [Array<Ractor>] List of active ractors to select from
     # @return [Array] ready_ractor_obj and message, or nil if should continue
     def select_from_ractors(active_ractors)
-      # On Windows Ruby 3.4, use timeout to detect stuck ractors
-      ready_ractor_obj, message = if windows_ruby_34?
-                                    begin
-                                      Timeout.timeout(30) do
-                                        Ractor.select(*active_ractors)
-                                      end
-                                    rescue Timeout::Error
-                                      # Timeout indicates a ractor is stuck - identify and remove it
-                                      handle_stuck_ractor(active_ractors)
-                                      return nil, nil
-                                    end
-                                  else
-                                    Ractor.select(*active_ractors)
-                                  end
+      ready_ractor_obj, message = begin
+        if windows_ruby_34?
+          Timeout.timeout(30) do
+            Ractor.select(*active_ractors)
+          end
+        else
+          Ractor.select(*active_ractors)
+        end
+      rescue Timeout::Error
+        # Timeout indicates a ractor is stuck - identify and remove it
+        handle_stuck_ractor(active_ractors)
+        return nil, nil
+      rescue Ractor::RemoteError => e
+        puts "Ractor::RemoteError in select: #{e.message}. Removing dead worker." if @debug
+        handle_dead_ractor(e.ractor)
+        return nil, nil
+      rescue Ractor::ClosedError, Ractor::Error => e
+        puts "Ractor::Error in select: #{e.class} - #{e.message}. Cleaning up dead workers." if @debug
+        closed_workers = workers.select(&:closed?)
+        raise if closed_workers.empty?
+
+        closed_workers.each { |worker| remove_worker(worker) }
+        return nil, nil
+      end
 
       # Check if this is the wakeup ractor
       if ready_ractor_obj == wakeup_ractor

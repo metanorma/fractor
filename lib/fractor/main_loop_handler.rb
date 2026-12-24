@@ -144,6 +144,8 @@ module Fractor
         handle_result_message(wrapped_ractor, message)
       when :error
         handle_error_message(wrapped_ractor, message)
+      when :record
+        handle_record_message(wrapped_ractor, message)
       else
         puts "Unknown message type received: #{message[:type]} from #{wrapped_ractor.name}" if @debug
       end
@@ -155,6 +157,13 @@ module Fractor
     # @return [void]
     def handle_initialize_message(wrapped_ractor)
       puts "Ractor initialized: #{wrapped_ractor.worker_class}" if @debug
+
+      # Ruby 3.x workers yield :initialize after startup; work may already
+      # have been distributed to them before that message was processed.
+      if work_distribution_manager&.in_flight_work(wrapped_ractor)
+        puts "Worker #{wrapped_ractor.name} already has work in flight" if @debug
+        return
+      end
 
       if work_distribution_manager.assign_work_to_worker(wrapped_ractor)
         # Work was sent
@@ -213,9 +222,9 @@ module Fractor
       end
 
       # The worker's in-flight work item is complete
+      after_work_completed(wrapped_ractor, work_result)
       work_distribution_manager&.complete_work(wrapped_ractor)
       work_distribution_manager&.distribute_to_idle_workers
-      after_work_completed(wrapped_ractor, work_result)
 
       # Send next piece of work
       assign_next_work_or_shutdown(wrapped_ractor)
@@ -270,21 +279,131 @@ module Fractor
       end
 
       # The worker's in-flight work item is complete
+      after_work_completed(wrapped_ractor, error_result)
       work_distribution_manager&.complete_work(wrapped_ractor)
       work_distribution_manager&.distribute_to_idle_workers
-      after_work_completed(wrapped_ractor, error_result)
 
       # Send next piece of work even after an error
       assign_next_work_or_shutdown(wrapped_ractor)
     end
 
-    # Hook called after a work item completes. Version-specific handlers
-    # override it (e.g. to drain side-channel ports).
+    # Hook called after a work item completes. Closes the work item's
+    # side-channel ports; version-specific handlers override it to drain
+    # queued records before closing (Ruby 4.0+) or to close the main-side
+    # ports after streaming records over Ractor.yield (Ruby 3.x).
     #
-    # @param _wrapped_ractor [WrappedRactor] The worker
-    # @param _work_result [WorkResult] The completed result
+    # @param wrapped_ractor [WrappedRactor] The worker
+    # @param work_result [WorkResult] The completed result
     # @return [void]
-    def after_work_completed(_wrapped_ractor, _work_result); end
+    def after_work_completed(wrapped_ractor, work_result)
+      work = work_distribution_manager&.in_flight_work(wrapped_ractor) ||
+        work_result&.work
+      return unless work.respond_to?(:ports)
+
+      work.ports.each_value do |port|
+        next unless port.respond_to?(:close)
+        next if port.respond_to?(:closed?) && port.closed?
+
+        port.close
+      end
+    end
+
+    # Handle a :record message streamed by a worker's side-channel port
+    # (Ruby 3.x).
+    #
+    # @param wrapped_ractor [WrappedRactor] The worker that sent the record
+    # @param message [Hash] The record message
+    # @return [void]
+    def handle_record_message(wrapped_ractor, message)
+      work = work_distribution_manager&.in_flight_work(wrapped_ractor)
+      name = record_port_name(work, message[:port_id])
+      deliver_record(work, name, message[:record])
+    end
+
+    # Find the port name for a record port id in a work item's ports.
+    #
+    # @param work [Fractor::Work, nil] The work item
+    # @param port_id [Integer, nil] The port id from the record message
+    # @return [Symbol, nil]
+    def record_port_name(work, port_id)
+      return nil unless work.respond_to?(:ports)
+
+      entry = work.ports.find do |_name, port|
+        port.respond_to?(:id) && port.id == port_id
+      end
+      entry&.first
+    end
+
+    # Deliver a record to the registered record callbacks.
+    #
+    # @param work [Fractor::Work, nil] The work item the port belongs to
+    # @param name [Symbol, nil] The port name
+    # @param record [Object] The record sent by the worker
+    # @return [void]
+    def deliver_record(work, name, record)
+      record_callbacks.each do |callback|
+        callback.call(work, name, record)
+      rescue StandardError => e
+        puts "Error in record callback: #{e.message}" if @debug
+      end
+    end
+
+    # Remove a worker from the active pool, requeue its in-flight work and
+    # spawn a replacement when respawning is enabled.
+    #
+    # @param wrapped_ractor [WrappedRactor] The worker to remove
+    # @return [void]
+    def remove_worker(wrapped_ractor)
+      ractor = wrapped_ractor.ractor
+      if ractor
+        ractors_map.delete(ractor)
+      else
+        ractors_map.delete_if { |_key, value| value.equal?(wrapped_ractor) }
+      end
+      workers.delete(wrapped_ractor)
+
+      manager = work_distribution_manager
+      manager&.mark_worker_busy(wrapped_ractor)
+      requeued = manager&.requeue_in_flight_work(wrapped_ractor)
+      manager&.distribute_to_idle_workers if requeued
+      respawn_after_removal(wrapped_ractor.worker_class)
+    end
+
+    # Spawn a replacement worker when the run is still active and respawning
+    # is enabled.
+    #
+    # @param worker_class [Class] The worker class of the removed worker
+    # @return [void]
+    def respawn_after_removal(worker_class)
+      return if @shutting_down
+      return unless continuous_mode? || get_processed_count < total_work_count
+
+      @supervisor.respawn_worker(worker_class)
+    end
+
+    # Shut down all workers after batch processing completes and wait for them
+    # to terminate, running their teardown hooks (Ruby 4.0+).
+    #
+    # @param timeout [Numeric] Maximum seconds to wait for workers to close
+    # @return [void]
+    def shutdown_batch_workers(timeout: 5)
+      workers.dup.each do |worker|
+        next if worker.closed?
+
+        begin
+          worker.send(:shutdown)
+        rescue StandardError
+          nil
+        end
+      end
+
+      deadline = Time.now + timeout
+      until workers.all?(&:closed?)
+        break if Time.now >= deadline
+
+        sleep(0.005)
+      end
+    end
 
     # Requeue a failed work item when retries remain.
     #
@@ -452,8 +571,7 @@ module Fractor
 
         if inspect_result.include?("terminated") || inspect_result.include?("invalid")
           puts "[WARNING] Removing stuck/terminated ractor: #{wrapped_ractor.name}" if @debug
-          ractors_map.delete(ractor_or_port)
-          workers.delete(wrapped_ractor)
+          remove_worker(wrapped_ractor)
         end
       end
 

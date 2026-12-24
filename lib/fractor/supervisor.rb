@@ -440,6 +440,7 @@ module Fractor
       @ractors_map[wrapped_ractor.ractor] = wrapped_ractor if wrapped_ractor.ractor
       @workers << wrapped_ractor
       @work_distribution_manager&.mark_worker_idle(wrapped_ractor)
+      @work_distribution_manager&.distribute_to_idle_workers
       wrapped_ractor
     end
 

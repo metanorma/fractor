@@ -11,10 +11,9 @@ module Fractor
     # @param input [Object] The input data for the worker
     # @param timeout [Numeric, nil] Optional per-work-item timeout in seconds.
     #   If nil, uses the worker's default timeout.
-    # @param ports [Hash{Symbol => Ractor::Port}, nil] Optional per-job
-    #   side-channel ports (Ruby 4+). The supervisor delivers each record sent
-    #   to a port to record callbacks and closes the ports when the work item
-    #   completes.
+    # @param ports [Hash{Symbol => Fractor::Port}, nil] Optional per-job
+    #   side-channel ports. The supervisor delivers each record sent to a port
+    #   to record callbacks and closes the ports when the work item completes.
     # @param weight [Numeric, nil] Optional dispatch weight (default 1), used
     #   against the supervisor weight budget.
     def initialize(input, timeout: nil, ports: nil, weight: nil)

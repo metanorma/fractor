@@ -539,13 +539,13 @@ class MyWorker < Fractor::Worker
 end
 ----
 
-=== Streaming job records with side-channel ports (Ruby 4+)
+=== Streaming job records with side-channel ports
 
-A work item can carry named `Ractor::Port` objects via `ports:`; a worker sends records to them while it works, and the supervisor delivers each record to `on_record` callbacks:
+A work item can carry named `Fractor::Port` objects via `ports:`; a worker sends records to them while it works, and the supervisor delivers each record to `on_record` callbacks:
 
 [source,ruby]
 ----
-log_port = Ractor::Port.new
+log_port = Fractor::Port.new
 supervisor = Fractor::Supervisor.new(
   worker_pools: [{ worker_class: MyWorker, num_workers: 2 }]
 )
@@ -567,7 +567,7 @@ def process(work)
 end
 ----
 
-Ports are shareable and survive the copy into the worker Ractor. The supervisor selects on them in the main loop, delivers records to the callbacks, and drains and closes the ports when the work item completes (result or error). Attach a port to a single work item only — it is closed on completion.
+`Fractor::Port` works on every supported Ruby version: on Ruby 4.0+ it is a `Ractor::Port`, and on Ruby 3.x records stream over the worker's `Ractor.yield` channel. Either way the supervisor delivers records to the callbacks and closes the ports when the work item completes (result or error). Attach a port to a single work item only — it is closed on completion.
 
 === Retries and worker respawn
 
@@ -583,7 +583,7 @@ supervisor = Fractor::Supervisor.new(
 
 A failed work item (an error result or a failed `WorkResult`) is requeued while attempts remain; only the final failure is recorded in `results.errors`.
 
-Spawn a replacement worker when a worker dies during an active run (Ruby 4):
+Spawn a replacement worker when a worker dies during an active run:
 
 [source,ruby]
 ----
@@ -594,7 +594,7 @@ supervisor = Fractor::Supervisor.new(
 )
 ----
 
-A dead worker's in-flight work is requeued to a healthy worker (or a replacement).
+A dead worker's in-flight work is requeued to a healthy worker (or a replacement). Dead-worker recovery, respawn and lifecycle hooks behave identically on Ruby 3.x and Ruby 4.0+; in batch mode the supervisor waits for worker `teardown` hooks before `run` returns.
 
 === Weighted dispatch
 

@@ -488,13 +488,31 @@ end
 * **Automatic detection**: Fractor detects Ruby version and uses appropriate implementation
 * **Performance**: Ruby 4.0's port-based communication may offer better performance for high-throughput scenarios
 * **Compatibility**: Code written for Fractor works on both Ruby 3.x and 4.0+ without changes
+* **Unified features**: Side-channel ports, lifecycle hooks, retries, dead-worker recovery, respawn and weighted dispatch behave identically on both versions
 
 [NOTE]
 ====
 The internal implementation difference is transparent to users. You write your
 Workers and Work classes once, and Fractor handles the version-specific
-communication patterns.
+communication patterns. Side-channel ports are unified through `Fractor::Port`:
+it is a `Ractor::Port` on Ruby 4.0+, and streams records over `Ractor.yield`
+on Ruby 3.x, so `Work#ports` and `Supervisor#on_record` work the same way on
+both versions.
 ====
+
+=== Lifecycle hooks and resilience
+
+* **Lifecycle hooks**: `setup` runs once inside the worker Ractor after
+  `initialize`, `reset!` runs after each job, and `teardown` runs on worker
+  shutdown. In batch mode the supervisor waits for `teardown` before `run`
+  returns.
+* **Retries**: `Supervisor#max_retries` requeues failed work items while
+  attempts remain, recording only the final failure.
+* **Dead-worker recovery**: a worker that dies (uncaught exception or closed
+  response port) is removed and its in-flight work is requeued to a healthy
+  worker. `respawn_workers: true` spawns a replacement up to `max_respawns`.
+* **Weighted dispatch**: `Work#weight` and `Supervisor#weight_budget` cap the
+  total weight of in-flight work.
 
 === Backpressure mechanisms
 

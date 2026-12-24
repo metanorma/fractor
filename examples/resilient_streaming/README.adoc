@@ -1,0 +1,60 @@
+= Resilient Streaming Example - Supervisor Features
+
+== Purpose
+
+Demonstrates the cross-version supervisor features added for resilient,
+observable pipelines: side-channel ports, worker lifecycle hooks, retries,
+weighted dispatch and worker respawn.
+
+== Focus
+
+* Streaming records from workers with `Fractor::Port` and `on_record`
+* Worker lifecycle hooks: `setup`, `reset!`, `teardown`
+* Retrying a failed work item with `max_retries`
+* Weighted dispatch with `Work#weight` and `weight_budget`
+* Configuring automatic worker respawn with `respawn_workers` / `max_respawns`
+
+== Cross-version behavior
+
+`Fractor::Port` works identically on Ruby 3.x and Ruby 4.0+:
+
+* On Ruby 4.0+ it is a `Ractor::Port`
+* On Ruby 3.x records are streamed over the worker's `Ractor.yield` channel
+
+Lifecycle hooks, retries, weighted dispatch, dead-worker recovery and
+respawn work the same way on both Ruby versions.
+
+== Usage
+
+Run the example from the project root:
+
+[source,shell]
+----
+ruby examples/resilient_streaming/resilient_streaming.rb
+----
+
+== Expected Output
+
+[example]
+====
+[source]
+----
+Results:
+  intro: compiled
+  guide: compiled
+  appendix: compiled
+Errors: 0
+Records:
+  [log] intro: [:start, "intro"]
+  [log] intro: [:done, "intro"]
+  [log] guide: [:start, "guide"]
+  [log] guide: [:done, "guide"]
+  [log] appendix: [:start, "appendix"]
+  [log] appendix: [:start, "appendix"]
+  [log] appendix: [:done, "appendix"]
+Teardown ran: true
+----
+====
+
+The flaky item fails on its first attempt, is retried once, and succeeds on
+the second attempt. Record order across items is nondeterministic.

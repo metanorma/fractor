@@ -238,7 +238,17 @@ RSpec.describe Fractor::MainLoopHandler do
       it "assigns work to worker" do
         wdm = instance_double(Fractor::WorkDistributionManager)
         allow(supervisor).to receive(:instance_variable_get).with(:@work_distribution_manager).and_return(wdm)
+        allow(wdm).to receive(:in_flight_work).with(wrapped_ractor).and_return(nil)
         expect(wdm).to receive(:assign_work_to_worker).with(wrapped_ractor).and_return(true)
+
+        handler.send(:process_message, ractor, message)
+      end
+
+      it "does not assign new work when work is already in flight" do
+        wdm = instance_double(Fractor::WorkDistributionManager)
+        allow(supervisor).to receive(:instance_variable_get).with(:@work_distribution_manager).and_return(wdm)
+        allow(wdm).to receive(:in_flight_work).with(wrapped_ractor).and_return(work_class.new(1))
+        expect(wdm).not_to receive(:assign_work_to_worker)
 
         handler.send(:process_message, ractor, message)
       end
@@ -288,9 +298,10 @@ RSpec.describe Fractor::MainLoopHandler do
       allow(supervisor).to receive(:instance_variable_get).with(:@total_work_count).and_return(1)
       # Allow calling private methods and stub work distribution
       allow(supervisor).to receive(:send)
-      allow(work_distribution_manager).to receive(:assign_work_to_worker).and_return(true)
-      allow(work_distribution_manager).to receive(:complete_work)
-      allow(work_distribution_manager).to receive(:distribute_to_idle_workers)
+      allow(work_distribution_manager).to receive_messages(
+        assign_work_to_worker: true, complete_work: nil,
+        distribute_to_idle_workers: nil, in_flight_work: nil
+      )
     end
 
     it "adds result to results aggregator" do
@@ -330,9 +341,10 @@ RSpec.describe Fractor::MainLoopHandler do
       allow(supervisor).to receive(:instance_variable_get).with(:@total_work_count).and_return(1)
       # Allow calling private methods and stub work distribution
       allow(supervisor).to receive(:send)
-      allow(work_distribution_manager).to receive(:assign_work_to_worker).and_return(true)
-      allow(work_distribution_manager).to receive(:complete_work)
-      allow(work_distribution_manager).to receive(:distribute_to_idle_workers)
+      allow(work_distribution_manager).to receive_messages(
+        assign_work_to_worker: true, complete_work: nil,
+        distribute_to_idle_workers: nil, in_flight_work: nil
+      )
     end
 
     it "adds error result to results aggregator" do

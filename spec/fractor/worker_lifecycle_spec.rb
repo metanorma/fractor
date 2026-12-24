@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "tmpdir"
 
 module WorkerLifecycleSpec
   class HooksWorker < Fractor::Worker
@@ -21,12 +22,12 @@ module WorkerLifecycleSpec
 
   class TeardownWorker < Fractor::Worker
     def process(work)
-      @port = work.input[:port]
+      @marker = work.input[:marker]
       Fractor::WorkResult.new(result: :ok, work: work)
     end
 
     def teardown
-      @port << :teardown if @port
+      File.write(@marker, "done") if @marker
     end
   end
 end
@@ -45,21 +46,23 @@ RSpec.describe "Worker lifecycle hooks" do
     expect(supervisor.results.results.map(&:result)).to eq(["setup:1", "setup:1"])
   end
 
-  it "runs teardown inside the worker Ractor when it shuts down", :ruby4 do
-    port = Ractor::Port.new
-    wrapped_ractor = Fractor::WrappedRactor.create(
-      "teardown-test",
-      WorkerLifecycleSpec::TeardownWorker,
-      response_port: Ractor::Port.new,
-    )
-    wrapped_ractor.start
-    wrapped_ractor.send(Fractor::Work.new({ port: port }))
-    wrapped_ractor.receive_message
+  it "runs teardown inside the worker Ractor when it shuts down" do
+    Dir.mktmpdir do |dir|
+      marker = File.join(dir, "teardown")
+      supervisor = Fractor::Supervisor.new(
+        worker_pools: [
+          { worker_class: WorkerLifecycleSpec::TeardownWorker, num_workers: 1 },
+        ],
+      )
+      supervisor.add_work_item(Fractor::Work.new({ marker: marker }))
 
-    wrapped_ractor.send(:shutdown)
+      Timeout.timeout(10) { supervisor.run }
 
-    expect(Timeout.timeout(2) { port.receive }).to eq(:teardown)
-  ensure
-    wrapped_ractor&.close
+      deadline = Time.now + 5
+      sleep(0.01) until File.exist?(marker) || Time.now > deadline
+
+      expect(File.exist?(marker)).to be true
+      expect(File.read(marker)).to eq("done")
+    end
   end
 end

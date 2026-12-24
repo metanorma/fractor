@@ -4,6 +4,7 @@
 require_relative "fractor/version"
 require_relative "fractor/configuration"
 require_relative "fractor/logger"
+require_relative "fractor/port"
 require_relative "fractor/work"
 require_relative "fractor/work_result"
 require_relative "fractor/work_queue"

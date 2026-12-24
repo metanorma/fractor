@@ -32,8 +32,8 @@ Creates a new Work instance.
 |Per-work-item timeout in seconds (default: worker timeout)
 
 |`ports`
-|Hash{Symbol => Ractor::Port}, nil
-|Optional per-job side-channel ports (Ruby 4+); see `on_record`
+|Hash{Symbol => Fractor::Port, Ractor::Port}, nil
+|Optional per-job side-channel ports; see `on_record`
 
 |`weight`
 |Numeric, nil
@@ -71,7 +71,7 @@ Stable identifier captured at construction; survives the copy across a Ractor bo
 
 ===== `ports`
 
-Side-channel ports attached to the work item (`name => Ractor::Port`).
+Side-channel ports attached to the work item (`name => Fractor::Port`).
 
 **Returns:** Hash
 
@@ -86,6 +86,48 @@ Dispatch weight of the work item (default 1).
 Per-work-item timeout in seconds, or nil.
 
 **Returns:** Numeric or nil
+
+=== Fractor::Port
+
+Cross-version side-channel port for `Fractor::Work#ports`. On Ruby 4.0+ this is a `Ractor::Port`; on Ruby 3.x it streams records through the worker's `Ractor.yield` channel.
+
+==== Class Methods
+
+===== `new`
+
+Creates a new port.
+
+**Example:**
+
+[source,ruby]
+----
+port = Fractor::Port.new
+supervisor.add_work_item(Fractor::Work.new(input, ports: { log: port }))
+----
+
+==== Instance Methods
+
+===== `<<(record)`
+
+Sends a record to the supervisor's `on_record` callbacks. Call it from inside a worker Ractor.
+
+**Example:**
+
+[source,ruby]
+----
+def process(work)
+  work.ports[:log] << [:progress, 50]
+  Fractor::WorkResult.new(result: :ok, work: work)
+end
+----
+
+===== `close`
+
+Marks the port closed. The supervisor closes a work item's ports when the work item completes.
+
+===== `closed?`
+
+Returns true if the port is closed.
 
 === Fractor::Worker
 
@@ -479,13 +521,13 @@ puts "Errors: #{aggregator.errors.size}"
 
 ===== `on_record(&block)`
 
-Registers a callback that receives records sent by workers through a work item's side-channel ports (`Fractor::Work#ports`). The block receives `(work, port_name, record)`. Requires Ruby 4.0+.
+Registers a callback that receives records sent by workers through a work item's side-channel ports (`Fractor::Work#ports`). The block receives `(work, port_name, record)`.
 
 **Example:**
 
 [source,ruby]
 ----
-log_port = Ractor::Port.new
+log_port = Fractor::Port.new
 supervisor.on_record { |work, name, record| puts "#{name}: #{record.inspect}" }
 supervisor.add_work_item(MyWork.new(input, ports: { log: log_port }))
 ----

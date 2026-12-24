@@ -22,6 +22,8 @@ Fractor fully supports both **Ruby 3.x** and **Ruby 4.0+**:
 Fractor automatically detects your Ruby version and uses the appropriate
 internal implementation. The user-facing API is identical across versions --
 write your code once, and Fractor handles the differences internally.
+Lifecycle hooks, side-channel ports (`Fractor::Port`), retries, dead-worker
+recovery, respawn and weighted dispatch behave the same on both.
 
 See
 link:docs/_pages/architecture.adoc#ruby-version-compatibility[Architecture: Ruby Version Compatibility]
@@ -231,9 +233,9 @@ Cache eviction policies:
 * *Production-ready*: Signal handling, logging, monitoring, graceful shutdown
 * *Performance tools*: Built-in monitoring, benchmarking, and error analytics
 * *High-level primitives*: WorkQueue and ContinuousServer eliminate boilerplate
-* *Side-channel ports*: stream records/logs from workers via `Ractor::Port` and `on_record` (Ruby 4+)
+* *Side-channel ports*: stream records/logs from workers via `Fractor::Port` and `on_record`
 * *Worker lifecycle hooks*: `setup`, `reset!`, and `teardown` run inside the worker Ractor
-* *Resilience*: retries for failed work items and automatic worker respawn
+* *Resilience*: retries for failed work items, dead-worker recovery and automatic worker respawn
 * *Weighted dispatch*: per-work `weight` with a supervisor `weight_budget`
 
 == Documentation

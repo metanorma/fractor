@@ -155,6 +155,7 @@ examples/
 ├── multi_work_type/           # Multiple work types
 ├── pipeline_processing/       # Multi-stage pipelines
 ├── producer_subscriber/       # Hierarchical processing
+├── resilient_streaming/       # Side-channel ports, hooks, retries, weighting
 ├── scatter_gather/            # Task decomposition
 ├── specialized_workers/       # Domain-specific workers
 ├── continuous_chat_server/    # Plain socket server

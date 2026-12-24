@@ -26,14 +26,11 @@ exclude_path = [
   "_site"
 ]
 
-# Check external links
-include_external = true
+# Check fragments (anchors)
+include_fragments = true
 
 # Follow redirects
 max_redirects = 10
-
-# Check fragments (anchors)
-check_fragments = true
 
 # Base URL for checking local links
 base_url = "https://metanorma.github.io/fractor"

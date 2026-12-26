@@ -110,7 +110,12 @@ RSpec.describe Fractor::Worker do
   describe "initialization" do
     it "accepts name option" do
       worker = described_class.new(name: "test-worker")
-      expect(worker.instance_variable_get(:@name)).to eq("test-worker")
+      expect(worker.name).to eq("test-worker")
+    end
+
+    it "reads no name when none is given" do
+      worker = described_class.new
+      expect(worker.name).to be_nil
     end
 
     it "accepts custom options" do

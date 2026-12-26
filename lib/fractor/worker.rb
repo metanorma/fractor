@@ -59,6 +59,9 @@ module Fractor
       end
     end
 
+    # The name the supervisor gives this worker (e.g. "worker Foo:0").
+    attr_reader :name
+
     def initialize(name: nil, **options)
       @name = name
       @options = options
